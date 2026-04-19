@@ -4,7 +4,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import { View, Text, StyleSheet } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GoldProvider } from './src/context/GoldContext';
 import DashboardScreen from './src/screens/DashboardScreen';
@@ -47,6 +47,7 @@ function TabLabel({ name, focused }) {
 }
 
 function MainTabs() {
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={{
@@ -59,9 +60,9 @@ function MainTabs() {
           shadowOffset: { width: 0, height: -4 },
           shadowOpacity: 0.15,
           shadowRadius: 12,
-          height: 72,
-          paddingBottom: 12,
-          paddingTop: 10,
+          height: 72 + insets.bottom,
+          paddingBottom: 8 + insets.bottom,
+          paddingTop: 0,
         },
         tabBarActiveTintColor: COLORS.gold,
         tabBarInactiveTintColor: COLORS.muted,
