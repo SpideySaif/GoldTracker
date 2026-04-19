@@ -60,24 +60,46 @@ function InputField({ label, value, onChange, placeholder, keyboardType = 'defau
 }
 
 function BreakdownCard({ form, computed }) {
-  const rows = [
-    { label: 'Gold Value (Base Rate × Grams)', value: computed.goldValue },
-    { label: `Making Charges (${form.makingChargeType === 'percent' ? form.makingChargePercent + '%' : 'Fixed'})`, value: computed.makingAmount },
-    { label: 'Subtotal (Gold + Making)', value: computed.subtotal },
-    { label: `GST @ ${GST_RATE}%`, value: computed.gstAmount },
-    { label: 'TOTAL PAID', value: computed.total, highlight: true },
-  ];
+  const isDiscountOnRate = form.discountAppliedOn === 'baseRate';
+  
+  let rows = [];
+  
+  if (isDiscountOnRate) {
+    // Discount applied to base rate
+    rows = [
+      { label: `Base Rate (per gram)`, value: computed.gramRate },
+      { label: `Discount (${form.discountType === 'percent' ? form.discountPercent + '%' : 'Fixed'})`, value: computed.discountAmount, isDiscount: true },
+      { label: 'Rate After Discount (per gram)', value: computed.rateAfterDiscount, highlight: false },
+      { label: 'Gold Value (Rate × Grams)', value: computed.goldValue },
+      { label: `Making Charges (${form.makingChargeType === 'percent' ? form.makingChargePercent + '%' : 'Fixed'})`, value: computed.makingAmount },
+      { label: 'Subtotal (Gold + Making)', value: computed.subtotal },
+      { label: `GST @ 3%`, value: computed.gstAmount },
+      { label: 'TOTAL PAID', value: computed.total, highlight: true },
+    ];
+  } else {
+    // Discount applied after making charges
+    rows = [
+      { label: `Base Rate (per gram)`, value: computed.gramRate },
+      { label: 'Gold Value (Rate × Grams)', value: computed.goldValueBeforeMaking },
+      { label: `Making Charges (${form.makingChargeType === 'percent' ? form.makingChargePercent + '%' : 'Fixed'})`, value: computed.makingAmount },
+      { label: 'Subtotal (Gold + Making)', value: computed.goldValueBeforeMaking + computed.makingAmount },
+      { label: `Discount (${form.discountType === 'percent' ? form.discountPercent + '%' : 'Fixed'})`, value: computed.discountAmount, isDiscount: true },
+      { label: 'Amount After Discount', value: computed.goldValue, highlight: false },
+      { label: `GST @ 3%`, value: computed.gstAmount },
+      { label: 'TOTAL PAID', value: computed.total, highlight: true },
+    ];
+  }
 
   return (
     <View style={styles.breakdownCard}>
       <Text style={styles.breakdownTitle}>COST BREAKDOWN</Text>
       {rows.map((r, i) => (
         <View key={i} style={[styles.breakdownRow, r.highlight && styles.breakdownHighlight]}>
-          <Text style={[styles.breakdownLabel, r.highlight && { color: COLORS.gold, fontWeight: '700' }]}>
+          <Text style={[styles.breakdownLabel, r.highlight && { color: COLORS.gold, fontWeight: '700' }, r.isDiscount && { color: COLORS.success }]}>
             {r.label}
           </Text>
-          <Text style={[styles.breakdownValue, r.highlight && { color: COLORS.goldLight }]}>
-            {isNaN(r.value) || !r.value ? '—' : formatINR(r.value)}
+          <Text style={[styles.breakdownValue, r.highlight && { color: COLORS.goldLight }, r.isDiscount && { color: COLORS.success }]}>
+            {isNaN(r.value) || !r.value ? '—' : r.isDiscount ? `-${formatINR(r.value)}` : formatINR(r.value)}
           </Text>
         </View>
       ))}
@@ -104,6 +126,10 @@ export default function AddHoldingScreen() {
     jewelryType: existingHolding?.jewelryType || 'Necklace',
     purchaseDate: existingHolding ? existingHolding.purchaseDate : today,
     boughtGramRate: existingHolding ? existingHolding.boughtGramRate.toString() : '',
+    discountType: existingHolding?.discountType || 'percent', // 'percent' or 'fixed'
+    discountPercent: existingHolding ? existingHolding.discountPercent.toString() : '0',
+    discountFixed: existingHolding ? existingHolding.discountFixed.toString() : '',
+    discountAppliedOn: existingHolding?.discountAppliedOn || 'baseRate', // 'baseRate' or 'goldWithMaking'
     makingChargeType: existingHolding?.makingChargeType || 'percent', // 'percent' or 'fixed'
     makingChargePercent: existingHolding ? existingHolding.makingChargePercent.toString() : '12',
     makingChargeFixed: existingHolding ? existingHolding.makingChargeFixed.toString() : '',
@@ -136,20 +162,56 @@ export default function AddHoldingScreen() {
   const computed = useCallback(() => {
     const grams = parseFloat(form.grams) || 0;
     const gramRate = parseFloat(form.boughtGramRate) || 0;
-    const goldValue = grams * gramRate;
 
+    // Calculate making charges first (on base rate)
     let makingAmount = 0;
+    let goldValueBeforeMaking = grams * gramRate;
     if (form.makingChargeType === 'percent') {
-      makingAmount = goldValue * (parseFloat(form.makingChargePercent) || 0) / 100;
+      makingAmount = goldValueBeforeMaking * (parseFloat(form.makingChargePercent) || 0) / 100;
     } else {
       makingAmount = parseFloat(form.makingChargeFixed) || 0;
     }
 
-    const subtotal = goldValue + makingAmount;
+    // Calculate discount based on where it's applied
+    let discountAmount = 0;
+    let rateAfterDiscount = gramRate;
+    let goldValue = goldValueBeforeMaking;
+
+    if (form.discountAppliedOn === 'baseRate') {
+      // Discount applied to base rate per gram
+      if (form.discountType === 'percent') {
+        discountAmount = gramRate * (parseFloat(form.discountPercent) || 0) / 100;
+      } else {
+        discountAmount = parseFloat(form.discountFixed) || 0;
+      }
+      rateAfterDiscount = Math.max(0, gramRate - discountAmount);
+      goldValue = grams * rateAfterDiscount;
+    } else if (form.discountAppliedOn === 'goldWithMaking') {
+      // Discount applied to gold value + making charges
+      const goldWithMaking = goldValueBeforeMaking + makingAmount;
+      if (form.discountType === 'percent') {
+        discountAmount = goldWithMaking * (parseFloat(form.discountPercent) || 0) / 100;
+      } else {
+        discountAmount = parseFloat(form.discountFixed) || 0;
+      }
+      goldValue = Math.max(0, goldWithMaking - discountAmount);
+    }
+
+    const subtotal = form.discountAppliedOn === 'goldWithMaking' ? goldValue : (goldValue + makingAmount);
     const gstAmount = form.includeGst ? subtotal * GST_RATE / 100 : 0;
     const total = subtotal + gstAmount;
 
-    return { goldValue, makingAmount, subtotal, gstAmount, total };
+    return {
+      gramRate,
+      goldValueBeforeMaking,
+      makingAmount,
+      discountAmount,
+      rateAfterDiscount,
+      goldValue,
+      subtotal,
+      gstAmount,
+      total,
+    };
   }, [form]);
 
   const handleSave = useCallback(async () => {
@@ -166,6 +228,10 @@ export default function AddHoldingScreen() {
       jewelryType: form.jewelryType,
       purchaseDate: form.purchaseDate,
       boughtGramRate: parseFloat(form.boughtGramRate),
+      discountType: form.discountType,
+      discountPercent: parseFloat(form.discountPercent) || 0,
+      discountFixed: parseFloat(form.discountFixed) || 0,
+      discountAppliedOn: form.discountAppliedOn,
       makingChargeType: form.makingChargeType,
       makingChargePercent: parseFloat(form.makingChargePercent) || 0,
       makingChargeFixed: parseFloat(form.makingChargeFixed) || 0,
@@ -288,6 +354,7 @@ export default function AddHoldingScreen() {
           )}
         </View>
 
+
         {/* Making Charges */}
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>MAKING CHARGES</Text>
@@ -331,6 +398,72 @@ export default function AddHoldingScreen() {
           )}
         </View>
 
+
+        {/* Discount */}
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>DISCOUNT (Optional)</Text>
+          <View style={styles.toggleRow}>
+            {['percent', 'fixed'].map(t => (
+              <TouchableOpacity
+                key={t}
+                style={[styles.toggleBtn, form.discountType === t && styles.toggleBtnActive]}
+                onPress={() => set('discountType', t)}
+              >
+                <Text style={[styles.toggleText, form.discountType === t && styles.toggleTextActive]}>
+                  {t === 'percent' ? '% Off' : 'Fixed ₹'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {form.discountType === 'percent' ? (
+            <View style={styles.inputRow}>
+              <TextInput
+                style={styles.input}
+                value={form.discountPercent}
+                onChangeText={v => set('discountPercent', v)}
+                placeholder="0"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.inputSuffix}>%</Text>
+            </View>
+          ) : (
+            <View style={styles.inputRow}>
+              <Text style={styles.inputPrefix}>₹</Text>
+              <TextInput
+                style={[styles.input, { paddingLeft: 8 }]}
+                value={form.discountFixed}
+                onChangeText={v => set('discountFixed', v)}
+                placeholder="e.g. 100"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="decimal-pad"
+              />
+            </View>
+          )}
+          <Text style={styles.fieldLabel} style={{ fontSize: 10, marginTop: 12, marginBottom: 8 }}>Apply Discount On:</Text>
+          <View style={styles.toggleRow}>
+            {[
+              { value: 'baseRate', label: 'Base Rate' },
+              { value: 'goldWithMaking', label: 'Gold + Making' },
+            ].map(t => (
+              <TouchableOpacity
+                key={t.value}
+                style={[styles.toggleBtn, form.discountAppliedOn === t.value && styles.toggleBtnActive]}
+                onPress={() => set('discountAppliedOn', t.value)}
+              >
+                <Text style={[styles.toggleText, form.discountAppliedOn === t.value && styles.toggleTextActive]}>
+                  {t.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {parseFloat(form.boughtGramRate) > 0 && form.discountAppliedOn === 'baseRate' && (
+            <Text style={styles.fieldHint}>
+              Rate after discount: {formatINR(Math.max(0, parseFloat(form.boughtGramRate) - (form.discountType === 'percent' ? parseFloat(form.boughtGramRate) * (parseFloat(form.discountPercent) || 0) / 100 : parseFloat(form.discountFixed) || 0)))}/g
+            </Text>
+          )}
+        </View>
+        
         {/* GST Toggle */}
         <View style={styles.field}>
           <TouchableOpacity
