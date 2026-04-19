@@ -1,0 +1,298 @@
+import React from 'react';
+import {
+  View, Text, ScrollView, TouchableOpacity,
+  StyleSheet, Alert,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { useGold } from '../context/GoldContext';
+import { COLORS } from '../utils/theme';
+import { formatINR, formatPercent, formatGrams } from '../utils/formatters';
+import { formatHoldingDate } from '../utils/holdingDates';
+
+function DetailRow({ label, value, valueColor, bold }) {
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={[styles.detailValue, valueColor && { color: valueColor }, bold && { fontWeight: '700', fontSize: 16 }]}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function SectionCard({ title, children, accentColor }) {
+  return (
+    <View style={[styles.section, accentColor && { borderLeftWidth: 2, borderLeftColor: accentColor }]}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function InflationBadge({ result }) {
+  if (!result) return null;
+  const { beatInflation, goldReturn, inflationReturn, yearsHeld, avgAnnualInflation, surplus } = result;
+
+  return (
+    <View style={[styles.inflationBadge, { backgroundColor: beatInflation ? COLORS.successBg : COLORS.dangerBg }]}>
+      <View style={styles.inflationHeader}>
+        <Text style={styles.inflationIcon}>{beatInflation ? '🏆' : '⚠'}</Text>
+        <View>
+          <Text style={[styles.inflationTitle, { color: beatInflation ? COLORS.success : COLORS.danger }]}>
+            {beatInflation ? 'BEATS INFLATION' : 'LAGS INFLATION'}
+          </Text>
+          <Text style={styles.inflationSub}>Over {yearsHeld} years held</Text>
+        </View>
+      </View>
+
+      <View style={styles.inflationStats}>
+        <View style={styles.inflationStat}>
+          <Text style={styles.inflationStatLabel}>Gold Return</Text>
+          <Text style={[styles.inflationStatValue, { color: goldReturn >= 0 ? COLORS.success : COLORS.danger }]}>
+            {formatPercent(goldReturn)}
+          </Text>
+        </View>
+        <View style={styles.inflationStat}>
+          <Text style={styles.inflationStatLabel}>Inflation</Text>
+          <Text style={[styles.inflationStatValue, { color: COLORS.warning }]}>
+            {formatPercent(inflationReturn)}
+          </Text>
+        </View>
+        <View style={styles.inflationStat}>
+          <Text style={styles.inflationStatLabel}>Avg Inflation</Text>
+          <Text style={styles.inflationStatValue}>{avgAnnualInflation.toFixed(1)}%/yr</Text>
+        </View>
+      </View>
+
+      <View style={styles.inflationSurplus}>
+        <Text style={styles.inflationSurplusLabel}>
+          {beatInflation ? 'Surplus over inflation' : 'Shortfall vs inflation'}
+        </Text>
+        <Text style={[styles.inflationSurplusValue, { color: beatInflation ? COLORS.success : COLORS.danger }]}>
+          {beatInflation ? '+' : ''}{formatINR(surplus)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+export default function HoldingDetailScreen() {
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const route = useRoute();
+  const { holdingId } = route.params;
+  const { holdings, deleteHolding, calcProfitLoss, calcInflationBeat, liveRates, getRateForCarat } = useGold();
+
+  const holding = holdings.find(h => h.id === holdingId);
+  if (!holding) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.errorMsg}>Holding not found</Text>
+      </View>
+    );
+  }
+
+  const pl = calcProfitLoss(holding);
+  const inflation = calcInflationBeat(holding);
+  const currentRate = getRateForCarat(holding.carat);
+  const isProfit = pl && pl.profitOnTotal >= 0;
+
+  const handleDelete = () => {
+    Alert.alert(
+      'Delete Holding',
+      `Are you sure you want to delete "${holding.name}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            await deleteHolding(holdingId);
+            navigation.goBack();
+          }
+        }
+      ]
+    );
+  };
+
+  return (
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      {/* Header */}
+      <View style={styles.topBar}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+          <Text style={styles.backBtnText}>← BACK</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={handleDelete} style={styles.deleteBtn}>
+          <Text style={styles.deleteBtnText}>DELETE</Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        {/* Hero */}
+        <View style={styles.hero}>
+          <View style={styles.heroIcon}>
+            <Text style={styles.heroIconText}>{holding.jewelryType === 'Coin' ? '◎' : '◆'}</Text>
+          </View>
+          <Text style={styles.heroName}>{holding.name}</Text>
+          <Text style={styles.heroMeta}>
+            {holding.carat} · {formatGrams(holding.grams)} · {holding.jewelryType}
+          </Text>
+          {pl && (
+            <View style={[styles.heroPL, { backgroundColor: isProfit ? COLORS.successBg : COLORS.dangerBg }]}>
+              <Text style={[styles.heroPLValue, { color: isProfit ? COLORS.success : COLORS.danger }]}>
+                {isProfit ? '▲ PROFIT' : '▼ LOSS'} {formatINR(Math.abs(pl.profitOnTotal))}
+              </Text>
+              <Text style={[styles.heroPLPct, { color: isProfit ? COLORS.success : COLORS.danger }]}>
+                ({formatPercent(Math.abs(pl.profitPctOnTotal))} on total investment)
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Current Value */}
+        {pl && (
+          <SectionCard title="CURRENT VALUE" accentColor={COLORS.gold}>
+            <DetailRow label="Current Rate" value={currentRate ? `${formatINR(currentRate)}/g` : '—'} />
+            <DetailRow label="Current Value" value={formatINR(pl.currentValue)} valueColor={COLORS.goldLight} bold />
+            <DetailRow label="Gold-only Return" value={`${formatPercent(pl.profitPctOnGold)}`}
+              valueColor={pl.profitOnGold >= 0 ? COLORS.success : COLORS.danger} />
+            <DetailRow label="Return on Total Cost" value={`${formatPercent(pl.profitPctOnTotal)}`}
+              valueColor={pl.profitOnTotal >= 0 ? COLORS.success : COLORS.danger} />
+          </SectionCard>
+        )}
+
+        {/* Purchase Details */}
+        <SectionCard title="PURCHASE DETAILS" accentColor={COLORS.info}>
+          <DetailRow label="Date of Purchase" value={formatHoldingDate(holding.purchaseDate)} />
+          <DetailRow label="Purchase Rate" value={`${formatINR(holding.boughtGramRate)}/g`} />
+          <DetailRow label="Weight" value={formatGrams(holding.grams)} />
+          <DetailRow label="Carat / Purity" value={holding.carat} />
+          <DetailRow label="Type" value={holding.jewelryType} />
+        </SectionCard>
+
+        {/* Cost Breakdown */}
+        <SectionCard title="COST BREAKDOWN" accentColor={COLORS.silver}>
+          <DetailRow label="Gold Base Value" value={formatINR(holding.goldValue)} />
+          <DetailRow
+            label={`Making Charges (${holding.makingChargeType === 'percent'
+              ? holding.makingChargePercent + '%'
+              : 'Fixed'})`}
+            value={formatINR(holding.makingAmount)}
+          />
+          <DetailRow
+            label={`GST ${holding.includeGst ? '@ 3%' : '(Not included)'}`}
+            value={holding.includeGst ? formatINR(holding.gstAmount) : '—'}
+          />
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>TOTAL PAID</Text>
+            <Text style={styles.totalValue}>{formatINR(holding.totalCostWithAll)}</Text>
+          </View>
+        </SectionCard>
+
+        {/* Inflation Analysis */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>INFLATION ANALYSIS</Text>
+          <InflationBadge result={inflation} />
+          <Text style={styles.inflationNote}>
+            Based on India CPI inflation data (RBI). Gold return is calculated on total purchase cost including making charges and GST.
+          </Text>
+        </View>
+
+        {/* Notes */}
+        {holding.notes ? (
+          <SectionCard title="NOTES">
+            <Text style={styles.notesText}>{holding.notes}</Text>
+          </SectionCard>
+        ) : null}
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  errorMsg: { color: COLORS.danger, textAlign: 'center', marginTop: 40 },
+
+  topBar: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: COLORS.divider,
+  },
+  backBtn: { paddingVertical: 6 },
+  backBtnText: { color: COLORS.gold, fontSize: 13, fontWeight: '700', letterSpacing: 1 },
+  deleteBtn: {
+    borderWidth: 1, borderColor: COLORS.danger,
+    borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6,
+  },
+  deleteBtnText: { color: COLORS.danger, fontSize: 12, fontWeight: '700' },
+
+  content: { paddingHorizontal: 16, paddingTop: 16 },
+
+  hero: {
+    alignItems: 'center', marginBottom: 20,
+    backgroundColor: COLORS.card, borderRadius: 16,
+    borderWidth: 1, borderColor: COLORS.cardBorder, padding: 24,
+  },
+  heroIcon: {
+    width: 64, height: 64, borderRadius: 32,
+    backgroundColor: '#1A1500', borderWidth: 2,
+    borderColor: COLORS.gold, alignItems: 'center',
+    justifyContent: 'center', marginBottom: 12,
+  },
+  heroIconText: { fontSize: 28, color: COLORS.gold },
+  heroName: { fontSize: 22, fontWeight: '800', color: COLORS.text, marginBottom: 4 },
+  heroMeta: { fontSize: 13, color: COLORS.textSub, marginBottom: 16 },
+  heroPL: { borderRadius: 10, padding: 12, alignItems: 'center', width: '100%' },
+  heroPLValue: { fontSize: 18, fontWeight: '800' },
+  heroPLPct: { fontSize: 12, marginTop: 2 },
+
+  section: {
+    backgroundColor: COLORS.card, borderRadius: 14,
+    borderWidth: 1, borderColor: COLORS.cardBorder,
+    marginBottom: 12, overflow: 'hidden',
+    paddingHorizontal: 16, paddingBottom: 4, paddingTop: 12,
+  },
+  sectionTitle: {
+    fontSize: 11, fontWeight: '800', color: COLORS.gold,
+    letterSpacing: 1.5, marginBottom: 10,
+  },
+  detailRow: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', paddingVertical: 8,
+    borderTopWidth: 1, borderTopColor: COLORS.divider,
+  },
+  detailLabel: { fontSize: 13, color: COLORS.textSub },
+  detailValue: { fontSize: 14, fontWeight: '600', color: COLORS.text },
+  totalRow: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', paddingVertical: 12,
+    borderTopWidth: 1, borderTopColor: COLORS.gold,
+    marginTop: 4,
+  },
+  totalLabel: { fontSize: 13, fontWeight: '800', color: COLORS.gold, letterSpacing: 1 },
+  totalValue: { fontSize: 18, fontWeight: '800', color: COLORS.goldLight },
+
+  inflationBadge: {
+    borderRadius: 12, padding: 16, marginBottom: 10,
+  },
+  inflationHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
+  inflationIcon: { fontSize: 28 },
+  inflationTitle: { fontSize: 15, fontWeight: '800', letterSpacing: 1 },
+  inflationSub: { fontSize: 12, color: COLORS.textSub, marginTop: 2 },
+  inflationStats: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 16 },
+  inflationStat: { alignItems: 'center' },
+  inflationStatLabel: { fontSize: 11, color: COLORS.textSub, marginBottom: 4 },
+  inflationStatValue: { fontSize: 16, fontWeight: '700', color: COLORS.text },
+  inflationSurplus: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)',
+    paddingTop: 12,
+  },
+  inflationSurplusLabel: { fontSize: 13, color: COLORS.textSub },
+  inflationSurplusValue: { fontSize: 15, fontWeight: '700' },
+  inflationNote: { fontSize: 11, color: COLORS.muted, lineHeight: 16, marginTop: 4 },
+
+  notesText: { fontSize: 14, color: COLORS.textSub, lineHeight: 20, paddingVertical: 8 },
+});
