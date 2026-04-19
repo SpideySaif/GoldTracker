@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR } from '../utils/formatters';
@@ -88,22 +88,27 @@ function BreakdownCard({ form, computed }) {
 export default function AddHoldingScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { addHolding, liveRates, getRateForCarat } = useGold();
+  const route = useRoute();
+  const { holdingId } = route.params || {};
+  const { addHolding, updateHolding, holdings, liveRates, getRateForCarat } = useGold();
 
   const today = formatHoldingDate(new Date());
 
+  const existingHolding = holdingId ? holdings.find(h => h.id === holdingId) : null;
+  const isEditing = !!existingHolding;
+
   const [form, setForm] = useState({
-    name: '',
-    carat: '22K',
-    grams: '',
-    jewelryType: 'Necklace',
-    purchaseDate: today,
-    boughtGramRate: '',
-    makingChargeType: 'percent', // 'percent' or 'fixed'
-    makingChargePercent: '12',
-    makingChargeFixed: '',
-    includeGst: true,
-    notes: '',
+    name: existingHolding?.name || '',
+    carat: existingHolding?.carat || '22K',
+    grams: existingHolding ? existingHolding.grams.toString() : '',
+    jewelryType: existingHolding?.jewelryType || 'Necklace',
+    purchaseDate: existingHolding ? existingHolding.purchaseDate : today,
+    boughtGramRate: existingHolding ? existingHolding.boughtGramRate.toString() : '',
+    makingChargeType: existingHolding?.makingChargeType || 'percent', // 'percent' or 'fixed'
+    makingChargePercent: existingHolding ? existingHolding.makingChargePercent.toString() : '12',
+    makingChargeFixed: existingHolding ? existingHolding.makingChargeFixed.toString() : '',
+    includeGst: existingHolding?.includeGst ?? true,
+    notes: existingHolding?.notes || '',
   });
   const [showPurchaseDatePicker, setShowPurchaseDatePicker] = useState(false);
 
@@ -173,9 +178,13 @@ export default function AddHoldingScreen() {
       totalCostWithAll: Math.round(c.total),
     };
 
-    await addHolding(holding);
+    if (isEditing) {
+      await updateHolding(holdingId, holding);
+    } else {
+      await addHolding(holding);
+    }
     navigation.goBack();
-  }, [form, computed, addHolding, navigation]);
+  }, [form, computed, isEditing, holdingId, updateHolding, addHolding, navigation]);
 
   const c = computed();
 
@@ -188,9 +197,9 @@ export default function AddHoldingScreen() {
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
           <Text style={styles.backBtnText}>✕ CANCEL</Text>
         </TouchableOpacity>
-        <Text style={styles.topBarTitle}>ADD HOLDING</Text>
+        <Text style={styles.topBarTitle}>{isEditing ? 'EDIT HOLDING' : 'ADD HOLDING'}</Text>
         <TouchableOpacity onPress={handleSave} style={styles.saveBtn}>
-          <Text style={styles.saveBtnText}>SAVE ✓</Text>
+          <Text style={styles.saveBtnText}>{isEditing ? 'UPDATE ✓' : 'SAVE ✓'}</Text>
         </TouchableOpacity>
       </View>
 

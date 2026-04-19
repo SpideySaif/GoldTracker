@@ -122,9 +122,14 @@ export default function HoldingDetailScreen() {
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
           <Text style={styles.backBtnText}>← BACK</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={handleDelete} style={styles.deleteBtn}>
-          <Text style={styles.deleteBtnText}>DELETE</Text>
-        </TouchableOpacity>
+        <View style={styles.topBarActions}>
+          <TouchableOpacity onPress={() => navigation.navigate('AddHolding', { holdingId })} style={styles.editBtn}>
+            <Text style={styles.editBtnText}>EDIT</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleDelete} style={styles.deleteBtn}>
+            <Text style={styles.deleteBtnText}>DELETE</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -222,6 +227,12 @@ const styles = StyleSheet.create({
   },
   backBtn: { paddingVertical: 6 },
   backBtnText: { color: COLORS.gold, fontSize: 13, fontWeight: '700', letterSpacing: 1 },
+  topBarActions: { flexDirection: 'row', gap: 8 },
+  editBtn: {
+    borderWidth: 1, borderColor: COLORS.gold,
+    borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6,
+  },
+  editBtnText: { color: COLORS.gold, fontSize: 12, fontWeight: '700' },
   deleteBtn: {
     borderWidth: 1, borderColor: COLORS.danger,
     borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6,
