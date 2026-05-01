@@ -11,6 +11,7 @@ const STORAGE_KEYS = {
   RATE_CACHE: '@gold_rate_cache',
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
+  BACKUP_META: '@gold_backup_meta',
 };
 
 const BACKUP_VERSION = 1;
@@ -206,6 +207,7 @@ export function GoldProvider({ children }) {
   const [rateError, setRateError] = useState(null);
   const [lastFetched, setLastFetched] = useState(null);
   const [backupLoading, setBackupLoading] = useState(false);
+  const [backupMeta, setBackupMeta] = useState(null);
 
   // Load all data from storage on mount
   useEffect(() => {
@@ -214,10 +216,11 @@ export function GoldProvider({ children }) {
 
   async function loadStoredData() {
     try {
-      const [holdingsRaw, rateRaw, historyRaw] = await Promise.all([
+      const [holdingsRaw, rateRaw, historyRaw, backupMetaRaw] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.HOLDINGS),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_CACHE),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_HISTORY),
+        AsyncStorage.getItem(STORAGE_KEYS.BACKUP_META),
       ]);
 
       if (holdingsRaw) setHoldings(JSON.parse(holdingsRaw));
@@ -227,6 +230,7 @@ export function GoldProvider({ children }) {
         setLastFetched(new Date(cached.timestamp));
       }
       if (historyRaw) setRateHistory(JSON.parse(historyRaw));
+      if (backupMetaRaw) setBackupMeta(JSON.parse(backupMetaRaw));
     } catch (e) {
       console.warn('Storage load error:', e);
     }
@@ -311,6 +315,15 @@ export function GoldProvider({ children }) {
         });
       }
 
+      const syncedAt = new Date().toISOString();
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: syncedAt,
+        lastRestoreAt: backupMeta?.lastRestoreAt || null,
+      };
+      setBackupMeta(nextBackupMeta);
+      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
       return {
         holdingsCount: serializedHoldings.length,
         backupUri,
@@ -318,7 +331,7 @@ export function GoldProvider({ children }) {
     } finally {
       setBackupLoading(false);
     }
-  }, [holdings, liveRates, rateHistory]);
+  }, [holdings, liveRates, rateHistory, backupMeta]);
 
   const importBackupAsync = useCallback(async (backupUri) => {
     setBackupLoading(true);
@@ -365,13 +378,22 @@ export function GoldProvider({ children }) {
         await AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(parsed.rateHistory));
       }
 
+      const syncedAt = new Date().toISOString();
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: parsed.exportedAt || backupMeta?.lastBackupAt || null,
+        lastRestoreAt: syncedAt,
+      };
+      setBackupMeta(nextBackupMeta);
+      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
       return {
         holdingsCount: restoredHoldings.length,
       };
     } finally {
       setBackupLoading(false);
     }
-  }, []);
+  }, [backupMeta]);
 
   const addHolding = useCallback(async (holding) => {
     const newHolding = {
@@ -507,6 +529,7 @@ export function GoldProvider({ children }) {
       rateLoading,
       rateError,
       backupLoading,
+      backupMeta,
       lastFetched,
       addHolding,
       updateHolding,

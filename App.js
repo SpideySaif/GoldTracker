@@ -3,7 +3,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, StyleSheet } from 'react-native';
+import { Text } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GoldProvider } from './src/context/GoldContext';
@@ -13,7 +13,8 @@ import AddHoldingScreen from './src/screens/AddHoldingScreen';
 import HoldingDetailScreen from './src/screens/HoldingDetailScreen';
 import LiveRatesScreen from './src/screens/LiveRatesScreen';
 import InflationScreen from './src/screens/InflationScreen';
-import { COLORS, FONTS } from './src/utils/theme';
+import BackupScreen from './src/screens/BackupScreen';
+import { COLORS } from './src/utils/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -24,7 +25,9 @@ function TabIcon({ name, focused }) {
     Portfolio: focused ? '▣' : '□',
     Rates: focused ? '▲' : '△',
     Inflation: focused ? '●' : '○',
+    Sync: focused ? '◉' : '◎',
   };
+
   return (
     <Text style={{ fontSize: 18, color: focused ? COLORS.gold : COLORS.muted }}>
       {icons[name]}
@@ -34,13 +37,15 @@ function TabIcon({ name, focused }) {
 
 function TabLabel({ name, focused }) {
   return (
-    <Text style={{
-      fontSize: 10,
-      fontWeight: focused ? '700' : '400',
-      color: focused ? COLORS.gold : COLORS.muted,
-      marginTop: -2,
-      letterSpacing: 0.5,
-    }}>
+    <Text
+      style={{
+        fontSize: 10,
+        fontWeight: focused ? '700' : '400',
+        color: focused ? COLORS.gold : COLORS.muted,
+        marginTop: -2,
+        letterSpacing: 0.5,
+      }}
+    >
       {name.toUpperCase()}
     </Text>
   );
@@ -48,6 +53,7 @@ function TabLabel({ name, focused }) {
 
 function MainTabs() {
   const insets = useSafeAreaInsets();
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -98,6 +104,14 @@ function MainTabs() {
         options={{
           tabBarIcon: ({ focused }) => <TabIcon name="Inflation" focused={focused} />,
           tabBarLabel: ({ focused }) => <TabLabel name="Inflation" focused={focused} />,
+        }}
+      />
+      <Tab.Screen
+        name="Sync"
+        component={BackupScreen}
+        options={{
+          tabBarIcon: ({ focused }) => <TabIcon name="Sync" focused={focused} />,
+          tabBarLabel: ({ focused }) => <TabLabel name="Sync" focused={focused} />,
         }}
       />
     </Tab.Navigator>
