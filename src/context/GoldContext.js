@@ -17,6 +17,14 @@ const STORAGE_KEYS = {
 const BACKUP_VERSION = 1;
 const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}goldvault-attachments/`;
 
+function getLocalDayKey(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  const year = date.getFullYear();
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 // India CPI Inflation data (annual %) - RBI sourced approximations
 const INDIA_INFLATION_DATA = {
   2015: 4.9, 2016: 4.5, 2017: 3.6, 2018: 3.4,
@@ -235,13 +243,16 @@ export function GoldProvider({ children }) {
       console.warn('Storage load error:', e);
     }
 
-    // Fetch fresh rates
-    refreshRates();
+    // Auto-refresh at most once per local calendar day when the app opens.
+    refreshRates({ force: false });
   }
 
-  const refreshRates = useCallback(async () => {
-    // Don't re-fetch if fetched within 15 mins
-    if (lastFetched && (Date.now() - lastFetched.getTime()) < 15 * 60 * 1000) {
+  const refreshRates = useCallback(async ({ force = true } = {}) => {
+    if (!force && lastFetched && getLocalDayKey(lastFetched) === getLocalDayKey()) {
+      return;
+    }
+
+    if (rateLoading) {
       return;
     }
 
@@ -249,14 +260,15 @@ export function GoldProvider({ children }) {
     setRateError(null);
     try {
       const rates = await fetchLiveGoldRate();
+      const fetchedAt = rates.timestamp ? new Date(rates.timestamp) : new Date();
       setLiveRates(rates);
-      setLastFetched(new Date());
+      setLastFetched(fetchedAt);
 
       // Save cache
       await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(rates));
 
       // Save to history (one per day)
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDayKey(fetchedAt);
       setRateHistory(prev => {
         const updated = prev.filter(h => h.date !== today);
         const newHistory = [...updated, { date: today, rate24K: rates.rate24K, rate22K: rates.rate22K }]
@@ -269,7 +281,7 @@ export function GoldProvider({ children }) {
     } finally {
       setRateLoading(false);
     }
-  }, [lastFetched]);
+  }, [lastFetched, rateLoading]);
 
   // Save holdings whenever they change
   const saveHoldings = useCallback(async (updated) => {
