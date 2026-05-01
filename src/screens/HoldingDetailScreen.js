@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, Alert,
+  View, Text, ScrollView, TouchableOpacity, Image, Modal, Pressable,
+  StyleSheet, Alert, Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -97,6 +97,9 @@ export default function HoldingDetailScreen() {
   const inflation = calcInflationBeat(holding);
   const currentRate = getRateForCarat(holding.carat);
   const isProfit = pl && pl.profitOnTotal >= 0;
+  const [previewUri, setPreviewUri] = useState(null);
+  const photoAttachments = holding.attachments?.filter(attachment => attachment.kind === 'photo') || [];
+  const fileAttachments = holding.attachments?.filter(attachment => attachment.kind !== 'photo') || [];
 
   const handleDelete = () => {
     Alert.alert(
@@ -113,6 +116,15 @@ export default function HoldingDetailScreen() {
         }
       ]
     );
+  };
+
+  const handleOpenAttachment = async (attachment) => {
+    const supported = await Linking.canOpenURL(attachment.uri);
+    if (!supported) {
+      Alert.alert('Cannot open file', 'This attachment cannot be opened on this device.');
+      return;
+    }
+    await Linking.openURL(attachment.uri);
   };
 
   return (
@@ -173,6 +185,7 @@ export default function HoldingDetailScreen() {
           <DetailRow label="Weight" value={formatGrams(holding.grams)} />
           <DetailRow label="Carat / Purity" value={holding.carat} />
           <DetailRow label="Type" value={holding.jewelryType} />
+          {holding.huid ? <DetailRow label="HUID / Hallmark" value={holding.huid} /> : null}
         </SectionCard>
 
         {/* Cost Breakdown */}
@@ -188,11 +201,52 @@ export default function HoldingDetailScreen() {
             label={`GST ${holding.includeGst ? '@ 3%' : '(Not included)'}`}
             value={holding.includeGst ? formatINR(holding.gstAmount) : '—'}
           />
+          {(holding.otherChargesAmount || 0) > 0 ? (
+            <DetailRow
+              label={holding.otherChargesLabel ? `Other Charges (${holding.otherChargesLabel})` : 'Other Charges'}
+              value={formatINR(holding.otherChargesAmount)}
+            />
+          ) : null}
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>TOTAL PAID</Text>
             <Text style={styles.totalValue}>{formatINR(holding.totalCostWithAll)}</Text>
           </View>
         </SectionCard>
+
+        {holding.attachments?.length ? (
+          <SectionCard title="ATTACHMENTS" accentColor={COLORS.goldDark}>
+            {photoAttachments.length ? (
+              <View style={styles.photoGrid}>
+                {photoAttachments.map(attachment => (
+                  <TouchableOpacity
+                    key={attachment.id}
+                    style={styles.photoCard}
+                    onPress={() => setPreviewUri(attachment.uri)}
+                  >
+                    <Image source={{ uri: attachment.uri }} style={styles.photoThumb} />
+                    <Text style={styles.photoName} numberOfLines={1}>{attachment.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+            {fileAttachments.map(attachment => (
+              <TouchableOpacity
+                key={attachment.id}
+                style={styles.attachmentRow}
+                onPress={() => handleOpenAttachment(attachment)}
+              >
+                <View style={styles.attachmentFileBadge}>
+                  <Text style={styles.attachmentFileBadgeText}>BILL</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.attachmentName}>{attachment.name}</Text>
+                  <Text style={styles.attachmentMeta}>Bill / receipt</Text>
+                </View>
+                <Text style={styles.attachmentOpen}>OPEN</Text>
+              </TouchableOpacity>
+            ))}
+          </SectionCard>
+        ) : null}
 
         {/* Inflation Analysis */}
         <View style={styles.section}>
@@ -212,6 +266,19 @@ export default function HoldingDetailScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+      <Modal
+        visible={!!previewUri}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setPreviewUri(null)}
+      >
+        <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
+          {previewUri ? (
+            <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
+          ) : null}
+          <Text style={styles.previewClose}>TAP ANYWHERE TO CLOSE</Text>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -284,6 +351,37 @@ const styles = StyleSheet.create({
   },
   totalLabel: { fontSize: 13, fontWeight: '800', color: COLORS.gold, letterSpacing: 1 },
   totalValue: { fontSize: 18, fontWeight: '800', color: COLORS.goldLight },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingTop: 4, paddingBottom: 8 },
+  photoCard: { width: '48%' },
+  photoThumb: {
+    width: '100%', aspectRatio: 1, borderRadius: 10,
+    backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.cardBorder,
+  },
+  photoName: { color: COLORS.textSub, fontSize: 11, marginTop: 6 },
+  attachmentRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingVertical: 12, borderTopWidth: 1, borderTopColor: COLORS.divider,
+  },
+  attachmentFileBadge: {
+    width: 48, height: 48, borderRadius: 8,
+    backgroundColor: '#1A1500', borderWidth: 1, borderColor: COLORS.goldDark,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  attachmentFileBadgeText: { color: COLORS.gold, fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  attachmentName: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  attachmentMeta: { color: COLORS.textSub, fontSize: 11, marginTop: 4 },
+  attachmentOpen: { color: COLORS.gold, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
+  previewBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.92)',
+    alignItems: 'center', justifyContent: 'center', padding: 20,
+  },
+  previewImage: {
+    width: '100%', height: '82%', borderRadius: 16,
+  },
+  previewClose: {
+    color: COLORS.goldLight, fontSize: 12, fontWeight: '700',
+    letterSpacing: 1, marginTop: 18,
+  },
 
   inflationBadge: {
     borderRadius: 12, padding: 16, marginBottom: 10,

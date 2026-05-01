@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { parseHoldingDate } from '../utils/holdingDates';
 
 const GoldContext = createContext(null);
 
@@ -234,7 +235,9 @@ export function GoldProvider({ children }) {
 
   // Calculate if gold beat inflation
   const calcInflationBeat = useCallback((holding) => {
-    const purchaseDate = new Date(holding.purchaseDate);
+    const purchaseDate = parseHoldingDate(holding.purchaseDate);
+    if (!purchaseDate) return null;
+
     const now = new Date();
     const yearsHeld = (now - purchaseDate) / (365.25 * 24 * 60 * 60 * 1000);
     const purchaseYear = purchaseDate.getFullYear();

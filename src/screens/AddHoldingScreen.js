@@ -1,9 +1,11 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, ScrollView, TextInput, TouchableOpacity,
+  View, Text, ScrollView, TextInput, TouchableOpacity, Image,
   StyleSheet, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
@@ -14,6 +16,21 @@ import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 const CARATS = ['24K', '22K', '18K', '14K'];
 const JEWELRY_TYPES = ['Necklace', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 const GST_RATE = 3; // India gold GST
+
+function createAttachment(kind, asset, index = 0) {
+  const fallbackName = kind === 'bill'
+    ? `Bill ${Date.now() + index}`
+    : `Jewellery Photo ${Date.now() + index}`;
+
+  return {
+    id: `${kind}-${Date.now()}-${index}-${Math.round(Math.random() * 100000)}`,
+    kind,
+    name: asset.fileName || asset.name || fallbackName,
+    uri: asset.uri,
+    mimeType: asset.mimeType || null,
+    size: asset.fileSize || asset.size || null,
+  };
+}
 
 function OptionPicker({ label, options, value, onChange }) {
   return (
@@ -72,7 +89,8 @@ function BreakdownCard({ form, computed }) {
       { label: 'Rate After Discount (per gram)', value: computed.rateAfterDiscount, highlight: false },
       { label: 'Gold Value (Rate × Grams)', value: computed.goldValue },
       { label: `Making Charges (${form.makingChargeType === 'percent' ? form.makingChargePercent + '%' : 'Fixed'})`, value: computed.makingAmount },
-      { label: 'Subtotal (Gold + Making)', value: computed.subtotal },
+      { label: form.otherChargesLabel ? `Other Charges (${form.otherChargesLabel})` : 'Other Charges', value: computed.otherChargesAmount },
+      { label: 'Subtotal (Gold + Making + Other)', value: computed.subtotal },
       { label: `GST @ 3%`, value: computed.gstAmount },
       { label: 'TOTAL PAID', value: computed.total, highlight: true },
     ];
@@ -85,6 +103,7 @@ function BreakdownCard({ form, computed }) {
       { label: 'Subtotal (Gold + Making)', value: computed.goldValueBeforeMaking + computed.makingAmount },
       { label: `Discount (${form.discountType === 'percent' ? form.discountPercent + '%' : 'Fixed'})`, value: computed.discountAmount, isDiscount: true },
       { label: 'Amount After Discount', value: computed.goldValue, highlight: false },
+      { label: form.otherChargesLabel ? `Other Charges (${form.otherChargesLabel})` : 'Other Charges', value: computed.otherChargesAmount },
       { label: `GST @ 3%`, value: computed.gstAmount },
       { label: 'TOTAL PAID', value: computed.total, highlight: true },
     ];
@@ -121,6 +140,7 @@ export default function AddHoldingScreen() {
 
   const [form, setForm] = useState({
     name: existingHolding?.name || '',
+    huid: existingHolding?.huid || '',
     carat: existingHolding?.carat || '22K',
     grams: existingHolding ? existingHolding.grams.toString() : '',
     jewelryType: existingHolding?.jewelryType || 'Necklace',
@@ -133,12 +153,33 @@ export default function AddHoldingScreen() {
     makingChargeType: existingHolding?.makingChargeType || 'percent', // 'percent' or 'fixed'
     makingChargePercent: existingHolding ? existingHolding.makingChargePercent.toString() : '12',
     makingChargeFixed: existingHolding ? existingHolding.makingChargeFixed.toString() : '',
+    otherChargesLabel: existingHolding?.otherChargesLabel || '',
+    otherChargesAmount: existingHolding ? (existingHolding.otherChargesAmount || 0).toString() : '',
     includeGst: existingHolding?.includeGst ?? true,
     notes: existingHolding?.notes || '',
+    attachments: existingHolding?.attachments || [],
   });
   const [showPurchaseDatePicker, setShowPurchaseDatePicker] = useState(false);
 
   const set = useCallback((key, val) => setForm(f => ({ ...f, [key]: val })), []);
+  const removeAttachment = useCallback((attachmentId) => {
+    setForm(f => ({
+      ...f,
+      attachments: f.attachments.filter(attachment => attachment.id !== attachmentId),
+    }));
+  }, []);
+
+  const addAttachments = useCallback((kind, assets) => {
+    if (!assets?.length) return;
+
+    setForm(f => ({
+      ...f,
+      attachments: [
+        ...f.attachments,
+        ...assets.map((asset, index) => createAttachment(kind, asset, index)),
+      ],
+    }));
+  }, []);
 
   const handlePurchaseDateChange = useCallback((event, selectedDate) => {
     if (Platform.OS === 'android') {
@@ -152,6 +193,37 @@ export default function AddHoldingScreen() {
     set('purchaseDate', formatHoldingDate(selectedDate));
   }, [set]);
 
+  const handlePickBills = useCallback(async () => {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'image/*'],
+      multiple: true,
+      copyToCacheDirectory: true,
+    });
+
+    if (!result.canceled) {
+      addAttachments('bill', result.assets);
+    }
+  }, [addAttachments]);
+
+  const handlePickJewelleryPhotos = useCallback(async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission needed', 'Please allow photo library access to upload jewellery pictures.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      quality: 0.85,
+      selectionLimit: 10,
+    });
+
+    if (!result.canceled) {
+      addAttachments('photo', result.assets);
+    }
+  }, [addAttachments]);
+
   // Auto-fill current rate
   const autofillRate = useCallback(() => {
     const rate = getRateForCarat(form.carat);
@@ -162,6 +234,7 @@ export default function AddHoldingScreen() {
   const computed = useCallback(() => {
     const grams = parseFloat(form.grams) || 0;
     const gramRate = parseFloat(form.boughtGramRate) || 0;
+    const otherChargesAmount = parseFloat(form.otherChargesAmount) || 0;
 
     // Calculate making charges first (on base rate)
     let makingAmount = 0;
@@ -197,7 +270,10 @@ export default function AddHoldingScreen() {
       goldValue = Math.max(0, goldWithMaking - discountAmount);
     }
 
-    const subtotal = form.discountAppliedOn === 'goldWithMaking' ? goldValue : (goldValue + makingAmount);
+    const subtotalBeforeOtherCharges = form.discountAppliedOn === 'goldWithMaking'
+      ? goldValue
+      : (goldValue + makingAmount);
+    const subtotal = subtotalBeforeOtherCharges + otherChargesAmount;
     const gstAmount = form.includeGst ? subtotal * GST_RATE / 100 : 0;
     const total = subtotal + gstAmount;
 
@@ -208,6 +284,8 @@ export default function AddHoldingScreen() {
       discountAmount,
       rateAfterDiscount,
       goldValue,
+      otherChargesAmount,
+      subtotalBeforeOtherCharges,
       subtotal,
       gstAmount,
       total,
@@ -223,6 +301,7 @@ export default function AddHoldingScreen() {
     const c = computed();
     const holding = {
       name: form.name.trim(),
+      huid: form.huid.trim(),
       carat: form.carat,
       grams: parseFloat(form.grams),
       jewelryType: form.jewelryType,
@@ -235,8 +314,11 @@ export default function AddHoldingScreen() {
       makingChargeType: form.makingChargeType,
       makingChargePercent: parseFloat(form.makingChargePercent) || 0,
       makingChargeFixed: parseFloat(form.makingChargeFixed) || 0,
+      otherChargesLabel: form.otherChargesLabel.trim(),
+      otherChargesAmount: parseFloat(form.otherChargesAmount) || 0,
       includeGst: form.includeGst,
       notes: form.notes.trim(),
+      attachments: form.attachments,
       // Precomputed
       goldValue: Math.round(c.goldValue),
       makingAmount: Math.round(c.makingAmount),
@@ -326,6 +408,13 @@ export default function AddHoldingScreen() {
           ) : null}
         </View>
 
+        <InputField
+          label="HUID / HALLMARK ID"
+          value={form.huid}
+          onChange={v => set('huid', v.toUpperCase())}
+          placeholder="e.g. HUID1234567890"
+        />
+
         {/* Purchase Rate */}
         <View style={styles.field}>
           <View style={styles.fieldLabelRow}>
@@ -396,6 +485,30 @@ export default function AddHoldingScreen() {
               />
             </View>
           )}
+        </View>
+
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>OTHER CHARGES (Optional)</Text>
+          <View style={styles.inputRow}>
+            <TextInput
+              style={styles.input}
+              value={form.otherChargesLabel}
+              onChangeText={v => set('otherChargesLabel', v)}
+              placeholder="e.g. Stone charges, packing, labour"
+              placeholderTextColor={COLORS.muted}
+            />
+          </View>
+          <View style={[styles.inputRow, { marginTop: 10 }]}>
+            <Text style={styles.inputPrefix}>{'\u20B9'}</Text>
+            <TextInput
+              style={[styles.input, { paddingLeft: 8 }]}
+              value={form.otherChargesAmount}
+              onChangeText={v => set('otherChargesAmount', v)}
+              placeholder="e.g. 500"
+              placeholderTextColor={COLORS.muted}
+              keyboardType="decimal-pad"
+            />
+          </View>
         </View>
 
 
@@ -476,6 +589,47 @@ export default function AddHoldingScreen() {
             </View>
             <Text style={styles.gstLabel}>Include GST @ 3%</Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>BILLS & PHOTOS</Text>
+          <View style={styles.attachmentActionRow}>
+            <TouchableOpacity style={styles.attachmentActionBtn} onPress={handlePickBills}>
+              <Text style={styles.attachmentActionText}>+ ADD BILLS</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.attachmentActionBtn} onPress={handlePickJewelleryPhotos}>
+              <Text style={styles.attachmentActionText}>+ ADD JEWELLERY PICS</Text>
+            </TouchableOpacity>
+          </View>
+          {form.attachments.length > 0 ? (
+            <View style={styles.attachmentList}>
+              {form.attachments.map(attachment => (
+                <View key={attachment.id} style={styles.attachmentItem}>
+                  {attachment.kind === 'photo' ? (
+                    <Image
+                      source={{ uri: attachment.uri }}
+                      style={styles.attachmentThumb}
+                    />
+                  ) : (
+                    <View style={styles.attachmentFileBadge}>
+                      <Text style={styles.attachmentFileBadgeText}>PDF</Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.attachmentName}>{attachment.name}</Text>
+                    <Text style={styles.attachmentMeta}>
+                      {attachment.kind === 'bill' ? 'Bill / receipt' : 'Jewellery photo'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => removeAttachment(attachment.id)}>
+                    <Text style={styles.attachmentRemove}>REMOVE</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.fieldHint}>Attach receipts, bill PDFs, or jewellery photos for future reference.</Text>
+          )}
         </View>
 
         {/* Notes */}
@@ -587,6 +741,32 @@ const styles = StyleSheet.create({
   checkboxActive: { borderColor: COLORS.gold, backgroundColor: COLORS.gold },
   checkmark: { fontSize: 13, color: '#000', fontWeight: '800' },
   gstLabel: { fontSize: 14, color: COLORS.text },
+  attachmentActionRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  attachmentActionBtn: {
+    flex: 1, borderWidth: 1, borderColor: COLORS.goldDark,
+    borderRadius: 10, paddingVertical: 12, alignItems: 'center',
+    backgroundColor: COLORS.card,
+  },
+  attachmentActionText: { color: COLORS.gold, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
+  attachmentList: { gap: 8 },
+  attachmentItem: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderWidth: 1, borderColor: COLORS.cardBorder,
+    backgroundColor: COLORS.card, borderRadius: 10, padding: 12,
+  },
+  attachmentThumb: {
+    width: 56, height: 56, borderRadius: 8,
+    backgroundColor: COLORS.surface,
+  },
+  attachmentFileBadge: {
+    width: 56, height: 56, borderRadius: 8,
+    backgroundColor: '#1A1500', borderWidth: 1, borderColor: COLORS.goldDark,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  attachmentFileBadgeText: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  attachmentName: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  attachmentMeta: { color: COLORS.textSub, fontSize: 11, marginTop: 4 },
+  attachmentRemove: { color: COLORS.danger, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
 
   breakdownCard: {
     backgroundColor: COLORS.card, borderRadius: 14,
