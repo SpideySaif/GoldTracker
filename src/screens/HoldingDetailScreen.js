@@ -10,6 +10,13 @@ import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent, formatGrams } from '../utils/formatters';
 import { formatHoldingDate } from '../utils/holdingDates';
 
+function isImageAttachment(attachment) {
+  if (!attachment) return false;
+  if (attachment.kind === 'photo') return true;
+  if (attachment.mimeType?.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|heic|heif)$/i.test(attachment.name || attachment.uri || '');
+}
+
 function DetailRow({ label, value, valueColor, bold }) {
   return (
     <View style={styles.detailRow}>
@@ -98,8 +105,8 @@ export default function HoldingDetailScreen() {
   const currentRate = getRateForCarat(holding.carat);
   const isProfit = pl && pl.profitOnTotal >= 0;
   const [previewUri, setPreviewUri] = useState(null);
-  const photoAttachments = holding.attachments?.filter(attachment => attachment.kind === 'photo') || [];
-  const fileAttachments = holding.attachments?.filter(attachment => attachment.kind !== 'photo') || [];
+  const photoAttachments = holding.attachments?.filter(isImageAttachment) || [];
+  const fileAttachments = holding.attachments?.filter(attachment => !isImageAttachment(attachment)) || [];
 
   const handleDelete = () => {
     Alert.alert(

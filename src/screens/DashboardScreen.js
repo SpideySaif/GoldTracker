@@ -1,8 +1,9 @@
 import React, { useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, RefreshControl, Dimensions,
+  StyleSheet, RefreshControl, Dimensions, Alert,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
@@ -133,15 +134,77 @@ function HoldingRow({ holding, onPress, calcProfitLoss }) {
   );
 }
 
+function BackupCard({ backupLoading, onBackup, onRestore }) {
+  return (
+    <View style={styles.backupCard}>
+      <Text style={styles.backupTitle}>BACKUP & DRIVE SYNC</Text>
+      <Text style={styles.backupText}>
+        Save a full backup file to Google Drive, then restore the same file on another phone.
+      </Text>
+      <View style={styles.backupActions}>
+        <TouchableOpacity style={styles.backupBtnPrimary} onPress={onBackup} disabled={backupLoading}>
+          <Text style={styles.backupBtnPrimaryText}>{backupLoading ? 'WORKING...' : 'BACKUP TO DRIVE'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.backupBtnSecondary} onPress={onRestore} disabled={backupLoading}>
+          <Text style={styles.backupBtnSecondaryText}>RESTORE FROM DRIVE</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const {
     holdings, liveRates, rateLoading, rateError,
     lastFetched, refreshRates, portfolioSummary, calcProfitLoss,
+    backupLoading, exportBackupAsync, importBackupAsync,
   } = useGold();
 
   const summary = portfolioSummary();
+
+  const handleBackup = useCallback(async () => {
+    try {
+      const result = await exportBackupAsync();
+      Alert.alert('Backup ready', `${result.holdingsCount} holdings prepared. Choose Google Drive in the share sheet to save it.`);
+    } catch (error) {
+      Alert.alert('Backup failed', error.message || 'Could not create backup file.');
+    }
+  }, [exportBackupAsync]);
+
+  const handleRestore = useCallback(async () => {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/json', '*/*'],
+        copyToCacheDirectory: true,
+      });
+
+      if (picked.canceled) return;
+
+      Alert.alert(
+        'Restore backup',
+        'This will replace the current app data on this phone with the selected backup.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Restore',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                const result = await importBackupAsync(picked.assets[0].uri);
+                Alert.alert('Restore complete', `${result.holdingsCount} holdings restored from backup.`);
+              } catch (error) {
+                Alert.alert('Restore failed', error.message || 'Could not restore backup file.');
+              }
+            }
+          }
+        ]
+      );
+    } catch (error) {
+      Alert.alert('Restore failed', error.message || 'Could not open backup file.');
+    }
+  }, [importBackupAsync]);
 
   return (
     <ScrollView
@@ -181,6 +244,12 @@ export default function DashboardScreen() {
 
       {/* Portfolio Summary */}
       <PortfolioSummaryCard summary={summary} />
+
+      <BackupCard
+        backupLoading={backupLoading}
+        onBackup={handleBackup}
+        onRestore={handleRestore}
+      />
 
       {/* Holdings List */}
       {holdings.length > 0 && (
@@ -268,6 +337,28 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.cardBorder,
     padding: 16, marginBottom: 12,
   },
+  backupCard: {
+    backgroundColor: COLORS.card, borderRadius: 16,
+    borderWidth: 1, borderColor: COLORS.goldDark,
+    padding: 16, marginBottom: 12,
+  },
+  backupTitle: {
+    fontSize: 11, fontWeight: '700', color: COLORS.gold,
+    letterSpacing: 1.5, marginBottom: 8,
+  },
+  backupText: { fontSize: 12, color: COLORS.textSub, lineHeight: 18, marginBottom: 14 },
+  backupActions: { gap: 10 },
+  backupBtnPrimary: {
+    backgroundColor: COLORS.gold, borderRadius: 10,
+    paddingVertical: 12, alignItems: 'center',
+  },
+  backupBtnPrimaryText: { color: '#000', fontSize: 12, fontWeight: '800', letterSpacing: 0.8 },
+  backupBtnSecondary: {
+    borderWidth: 1, borderColor: COLORS.goldDark,
+    borderRadius: 10, paddingVertical: 12, alignItems: 'center',
+    backgroundColor: '#1A1500',
+  },
+  backupBtnSecondaryText: { color: COLORS.goldLight, fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
   summaryLabel: {
     fontSize: 11, color: COLORS.textSub, fontWeight: '700',
     letterSpacing: 1.5, marginBottom: 4,

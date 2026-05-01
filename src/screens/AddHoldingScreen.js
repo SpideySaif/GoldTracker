@@ -32,6 +32,13 @@ function createAttachment(kind, asset, index = 0) {
   };
 }
 
+function isImageAttachment(attachment) {
+  if (!attachment) return false;
+  if (attachment.kind === 'photo') return true;
+  if (attachment.mimeType?.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|heic|heif)$/i.test(attachment.name || attachment.uri || '');
+}
+
 function OptionPicker({ label, options, value, onChange }) {
   return (
     <View style={styles.field}>
@@ -605,7 +612,7 @@ export default function AddHoldingScreen() {
             <View style={styles.attachmentList}>
               {form.attachments.map(attachment => (
                 <View key={attachment.id} style={styles.attachmentItem}>
-                  {attachment.kind === 'photo' ? (
+                  {isImageAttachment(attachment) ? (
                     <Image
                       source={{ uri: attachment.uri }}
                       style={styles.attachmentThumb}
@@ -618,7 +625,7 @@ export default function AddHoldingScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.attachmentName}>{attachment.name}</Text>
                     <Text style={styles.attachmentMeta}>
-                      {attachment.kind === 'bill' ? 'Bill / receipt' : 'Jewellery photo'}
+                      {isImageAttachment(attachment) ? 'Jewellery photo' : 'Bill / receipt'}
                     </Text>
                   </View>
                   <TouchableOpacity onPress={() => removeAttachment(attachment.id)}>

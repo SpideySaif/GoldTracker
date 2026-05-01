@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseHoldingDate } from '../utils/holdingDates';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 
 const GoldContext = createContext(null);
 
@@ -10,6 +12,9 @@ const STORAGE_KEYS = {
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
 };
+
+const BACKUP_VERSION = 1;
+const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}goldvault-attachments/`;
 
 // India CPI Inflation data (annual %) - RBI sourced approximations
 const INDIA_INFLATION_DATA = {
@@ -22,6 +27,96 @@ const INDIA_INFLATION_DATA = {
 const applyMarkup = (price) => {
   return Math.round(price * 1.08); // Add 8% and round to nearest integer
 };
+
+function sanitizeFileName(value, fallback = 'attachment') {
+  return (value || fallback)
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getAttachmentExtension(attachment) {
+  const fromName = (attachment?.name || '').match(/(\.[a-zA-Z0-9]+)$/)?.[1];
+  if (fromName) return fromName;
+
+  switch (attachment?.mimeType) {
+    case 'application/pdf': return '.pdf';
+    case 'image/png': return '.png';
+    case 'image/webp': return '.webp';
+    case 'image/heic': return '.heic';
+    case 'image/heif': return '.heif';
+    default:
+      if (attachment?.mimeType?.includes('jpeg') || attachment?.mimeType?.includes('jpg')) return '.jpg';
+      return '';
+  }
+}
+
+async function ensureAttachmentsDirectoryAsync() {
+  const info = await FileSystem.getInfoAsync(ATTACHMENTS_DIR);
+  if (!info.exists) {
+    await FileSystem.makeDirectoryAsync(ATTACHMENTS_DIR, { intermediates: true });
+  }
+}
+
+async function serializeAttachmentForBackup(attachment) {
+  const serialized = {
+    id: attachment.id,
+    kind: attachment.kind,
+    name: attachment.name,
+    mimeType: attachment.mimeType || null,
+    size: attachment.size || null,
+    uri: attachment.uri,
+    base64: null,
+  };
+
+  if (!attachment.uri) return serialized;
+
+  try {
+    const info = await FileSystem.getInfoAsync(attachment.uri);
+    if (info.exists && !info.isDirectory) {
+      serialized.base64 = await FileSystem.readAsStringAsync(attachment.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+    }
+  } catch (error) {
+    console.warn('Attachment backup skipped for', attachment.name, error);
+  }
+
+  return serialized;
+}
+
+async function restoreAttachmentFromBackup(attachment, holdingId, index) {
+  if (!attachment?.base64) {
+    return {
+      id: attachment.id || `attachment-${holdingId}-${index}`,
+      kind: attachment.kind || 'bill',
+      name: attachment.name || `Attachment ${index + 1}`,
+      uri: attachment.uri || '',
+      mimeType: attachment.mimeType || null,
+      size: attachment.size || null,
+    };
+  }
+
+  await ensureAttachmentsDirectoryAsync();
+
+  const extension = getAttachmentExtension(attachment);
+  const safeName = sanitizeFileName(attachment.name, `attachment-${index + 1}`);
+  const filename = `${holdingId}-${index}-${Date.now()}-${safeName}${safeName.endsWith(extension) ? '' : extension}`;
+  const targetUri = `${ATTACHMENTS_DIR}${filename}`;
+
+  await FileSystem.writeAsStringAsync(targetUri, attachment.base64, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+
+  return {
+    id: attachment.id || `attachment-${holdingId}-${index}`,
+    kind: attachment.kind || 'bill',
+    name: attachment.name || filename,
+    uri: targetUri,
+    mimeType: attachment.mimeType || null,
+    size: attachment.size || null,
+  };
+}
 
 // Fetch gold price from multiple free APIs (INR/gram for 22K and 24K)
 async function fetchLiveGoldRate() {
@@ -110,6 +205,7 @@ export function GoldProvider({ children }) {
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError, setRateError] = useState(null);
   const [lastFetched, setLastFetched] = useState(null);
+  const [backupLoading, setBackupLoading] = useState(false);
 
   // Load all data from storage on mount
   useEffect(() => {
@@ -175,6 +271,106 @@ export function GoldProvider({ children }) {
   const saveHoldings = useCallback(async (updated) => {
     setHoldings(updated);
     await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(updated));
+  }, []);
+
+  const exportBackupAsync = useCallback(async () => {
+    setBackupLoading(true);
+    try {
+      const serializedHoldings = await Promise.all(
+        holdings.map(async holding => ({
+          ...holding,
+          attachments: await Promise.all(
+            (holding.attachments || []).map(serializeAttachmentForBackup)
+          ),
+        }))
+      );
+
+      const payload = {
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        app: 'GoldVault',
+        holdings: serializedHoldings,
+        liveRates,
+        rateHistory,
+      };
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupUri = `${FileSystem.cacheDirectory}goldvault-backup-${timestamp}.json`;
+
+      await FileSystem.writeAsStringAsync(
+        backupUri,
+        JSON.stringify(payload),
+        { encoding: FileSystem.EncodingType.UTF8 }
+      );
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(backupUri, {
+          mimeType: 'application/json',
+          UTI: 'public.json',
+          dialogTitle: 'Save GoldVault backup to Google Drive',
+        });
+      }
+
+      return {
+        holdingsCount: serializedHoldings.length,
+        backupUri,
+      };
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [holdings, liveRates, rateHistory]);
+
+  const importBackupAsync = useCallback(async (backupUri) => {
+    setBackupLoading(true);
+    try {
+      const backupRaw = await FileSystem.readAsStringAsync(backupUri, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+      const parsed = JSON.parse(backupRaw);
+
+      if (!parsed || !Array.isArray(parsed.holdings)) {
+        throw new Error('Invalid backup file');
+      }
+
+      const restoredHoldings = await Promise.all(
+        parsed.holdings.map(async holding => {
+          const restoredAttachments = await Promise.all(
+            (holding.attachments || []).map((attachment, index) =>
+              restoreAttachmentFromBackup(
+                attachment,
+                holding.id || `holding-${Date.now()}`,
+                index
+              )
+            )
+          );
+
+          return {
+            ...holding,
+            attachments: restoredAttachments,
+          };
+        })
+      );
+
+      setHoldings(restoredHoldings);
+      await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings));
+
+      if (parsed.liveRates) {
+        setLiveRates(parsed.liveRates);
+        await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(parsed.liveRates));
+        setLastFetched(parsed.liveRates.timestamp ? new Date(parsed.liveRates.timestamp) : null);
+      }
+
+      if (Array.isArray(parsed.rateHistory)) {
+        setRateHistory(parsed.rateHistory);
+        await AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(parsed.rateHistory));
+      }
+
+      return {
+        holdingsCount: restoredHoldings.length,
+      };
+    } finally {
+      setBackupLoading(false);
+    }
   }, []);
 
   const addHolding = useCallback(async (holding) => {
@@ -310,11 +506,14 @@ export function GoldProvider({ children }) {
       rateHistory,
       rateLoading,
       rateError,
+      backupLoading,
       lastFetched,
       addHolding,
       updateHolding,
       deleteHolding,
       refreshRates,
+      exportBackupAsync,
+      importBackupAsync,
       getRateForCarat,
       calcProfitLoss,
       calcInflationBeat,
