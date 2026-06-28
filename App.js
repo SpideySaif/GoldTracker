@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
   AppState,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -158,12 +159,14 @@ function MainTabs() {
 
 function AppShell() {
   const [lockStatus, setLockStatus] = useState('checking');
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [authAvailable, setAuthAvailable] = useState(true);
+  const [isUnlocked, setIsUnlocked] = useState(true);
+  const [authAvailable, setAuthAvailable] = useState(false);
+  const [lockEnabled, setLockEnabled] = useState(false);
   const appStateRef = useRef(AppState.currentState);
   const authInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  const authenticateAsync = async () => {
+  const authenticateAsync = async ({ allowFallbackUnlock = true } = {}) => {
     if (authInFlightRef.current) return;
     authInFlightRef.current = true;
     setLockStatus('prompting');
@@ -176,11 +179,13 @@ function AppShell() {
 
       if (!hasHardware || !isEnrolled) {
         setAuthAvailable(false);
+        setLockEnabled(false);
         setIsUnlocked(true);
         setLockStatus('failed');
         return;
       }
 
+      setLockEnabled(true);
       setAuthAvailable(true);
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: 'Unlock GoldVault',
@@ -192,12 +197,14 @@ function AppShell() {
         setIsUnlocked(true);
         setLockStatus('prompting');
       } else {
-        setIsUnlocked(false);
+        setIsUnlocked(allowFallbackUnlock);
         setLockStatus('failed');
       }
     } catch (error) {
       console.warn('Local authentication error:', error);
-      setIsUnlocked(false);
+      setLockEnabled(false);
+      setAuthAvailable(false);
+      setIsUnlocked(true);
       setLockStatus('failed');
     } finally {
       authInFlightRef.current = false;
@@ -205,7 +212,56 @@ function AppShell() {
   };
 
   useEffect(() => {
-    authenticateAsync();
+    mountedRef.current = true;
+
+    const bootstrapAuth = async () => {
+      try {
+        const [hasHardware, isEnrolled, supportedTypes] = await Promise.all([
+          LocalAuthentication.hasHardwareAsync(),
+          LocalAuthentication.isEnrolledAsync(),
+          LocalAuthentication.supportedAuthenticationTypesAsync(),
+        ]);
+
+        if (!mountedRef.current) return;
+
+        const authUsable = hasHardware && isEnrolled && supportedTypes.length > 0;
+        setAuthAvailable(authUsable);
+        setLockEnabled(authUsable);
+        setLockStatus(authUsable ? 'prompting' : 'failed');
+
+        if (!authUsable) {
+          setIsUnlocked(true);
+          return;
+        }
+
+        if (Platform.OS === 'android') {
+          setTimeout(() => {
+            if (mountedRef.current) {
+              setIsUnlocked(false);
+              authenticateAsync({ allowFallbackUnlock: true });
+            }
+          }, 350);
+          return;
+        }
+
+        setIsUnlocked(false);
+        authenticateAsync({ allowFallbackUnlock: true });
+      } catch (error) {
+        console.warn('Authentication bootstrap error:', error);
+        if (mountedRef.current) {
+          setLockEnabled(false);
+          setAuthAvailable(false);
+          setIsUnlocked(true);
+          setLockStatus('failed');
+        }
+      }
+    };
+
+    bootstrapAuth();
+
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -213,20 +269,24 @@ function AppShell() {
       const previousState = appStateRef.current;
       appStateRef.current = nextState;
 
-      if ((previousState === 'background' || previousState === 'inactive') && nextState === 'active') {
+      if (
+        lockEnabled &&
+        (previousState === 'background' || previousState === 'inactive') &&
+        nextState === 'active'
+      ) {
         setIsUnlocked(false);
-        authenticateAsync();
+        authenticateAsync({ allowFallbackUnlock: true });
       }
     });
 
     return () => subscription.remove();
-  }, []);
+  }, [lockEnabled]);
 
-  if (!isUnlocked) {
+  if (lockEnabled && !isUnlocked) {
     return (
       <LockScreen
         status={lockStatus}
-        onUnlockPress={authenticateAsync}
+        onUnlockPress={() => authenticateAsync({ allowFallbackUnlock: true })}
         authAvailable={authAvailable}
       />
     );
