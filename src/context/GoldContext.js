@@ -4,6 +4,10 @@ import { parseHoldingDate } from '../utils/holdingDates';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Directory, File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import {
+  getAttachmentExtension,
+  sanitizeFileName,
+} from '../utils/attachments';
 
 const GoldContext = createContext(null);
 
@@ -13,7 +17,6 @@ const STORAGE_KEYS = {
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
   BACKUP_META: '@gold_backup_meta',
-  LOCAL_BACKUP: '@gold_local_backup',
 };
 
 const BACKUP_VERSION = 1;
@@ -39,29 +42,6 @@ const applyMarkup = (price) => {
   return Math.round(price * 1.08); // Add 8% and round to nearest integer
 };
 
-function sanitizeFileName(value, fallback = 'attachment') {
-  return (value || fallback)
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function getAttachmentExtension(attachment) {
-  const fromName = (attachment?.name || '').match(/(\.[a-zA-Z0-9]+)$/)?.[1];
-  if (fromName) return fromName;
-
-  switch (attachment?.mimeType) {
-    case 'application/pdf': return '.pdf';
-    case 'image/png': return '.png';
-    case 'image/webp': return '.webp';
-    case 'image/heic': return '.heic';
-    case 'image/heif': return '.heif';
-    default:
-      if (attachment?.mimeType?.includes('jpeg') || attachment?.mimeType?.includes('jpg')) return '.jpg';
-      return '';
-  }
-}
-
 async function ensureAttachmentsDirectoryAsync() {
   const info = await FileSystem.getInfoAsync(ATTACHMENTS_DIR);
   if (!info.exists) {
@@ -77,10 +57,10 @@ async function serializeAttachmentForBackup(attachment) {
     mimeType: attachment.mimeType || null,
     size: attachment.size || null,
     uri: attachment.uri,
-    base64: null,
+    base64: attachment.base64 || null,
   };
 
-  if (!attachment.uri) return serialized;
+  if (serialized.base64 || !attachment.uri) return serialized;
 
   try {
     const info = await FileSystem.getInfoAsync(attachment.uri);
@@ -105,6 +85,7 @@ async function restoreAttachmentFromBackup(attachment, holdingId, index) {
       uri: attachment.uri || '',
       mimeType: attachment.mimeType || null,
       size: attachment.size || null,
+      base64: null,
     };
   }
 
@@ -126,6 +107,7 @@ async function restoreAttachmentFromBackup(attachment, holdingId, index) {
     uri: targetUri,
     mimeType: attachment.mimeType || null,
     size: attachment.size || null,
+    base64: attachment.base64,
   };
 }
 
@@ -350,16 +332,13 @@ export function GoldProvider({ children }) {
     }
 
     const syncedAt = new Date().toISOString();
-    const nextBackupMeta = {
-      lastSyncedAt: syncedAt,
-      lastBackupAt: options.updateLastBackupAt
-        ? syncedAt
-        : parsed.exportedAt || backupMeta?.lastBackupAt || null,
-      lastRestoreAt: syncedAt,
-      lastLocalBackupAt: options.updateLastLocalBackupAt
-        ? syncedAt
-        : backupMeta?.lastLocalBackupAt || null,
-    };
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: options.updateLastBackupAt
+          ? syncedAt
+          : parsed.exportedAt || backupMeta?.lastBackupAt || null,
+        lastRestoreAt: syncedAt,
+      };
     setBackupMeta(nextBackupMeta);
     await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
 
@@ -395,7 +374,6 @@ export function GoldProvider({ children }) {
         lastSyncedAt: syncedAt,
         lastBackupAt: syncedAt,
         lastRestoreAt: backupMeta?.lastRestoreAt || null,
-        lastLocalBackupAt: backupMeta?.lastLocalBackupAt || null,
       };
       setBackupMeta(nextBackupMeta);
       await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
@@ -426,7 +404,6 @@ export function GoldProvider({ children }) {
         lastSyncedAt: syncedAt,
         lastBackupAt: syncedAt,
         lastRestoreAt: backupMeta?.lastRestoreAt || null,
-        lastLocalBackupAt: backupMeta?.lastLocalBackupAt || null,
       };
       setBackupMeta(nextBackupMeta);
       await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
@@ -468,51 +445,12 @@ export function GoldProvider({ children }) {
     }
   }, [buildBackupPayloadAsync, backupMeta]);
 
-  const saveLocalBackupAsync = useCallback(async () => {
-    setBackupLoading(true);
-    try {
-      const payload = await buildBackupPayloadAsync();
-      await AsyncStorage.setItem(STORAGE_KEYS.LOCAL_BACKUP, JSON.stringify(payload));
-
-      const syncedAt = new Date().toISOString();
-      const nextBackupMeta = {
-        lastSyncedAt: syncedAt,
-        lastBackupAt: backupMeta?.lastBackupAt || null,
-        lastRestoreAt: backupMeta?.lastRestoreAt || null,
-        lastLocalBackupAt: syncedAt,
-      };
-      setBackupMeta(nextBackupMeta);
-      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
-
-      return {
-        holdingsCount: payload.holdings.length,
-      };
-    } finally {
-      setBackupLoading(false);
-    }
-  }, [buildBackupPayloadAsync, backupMeta]);
-
   const importBackupAsync = useCallback(async (backupUri) => {
     setBackupLoading(true);
     try {
       const backupRaw = await FileSystem.readAsStringAsync(backupUri, {
         encoding: FileSystem.EncodingType.UTF8,
       });
-      const parsed = JSON.parse(backupRaw);
-      return await restoreBackupPayloadAsync(parsed);
-    } finally {
-      setBackupLoading(false);
-    }
-  }, [restoreBackupPayloadAsync]);
-
-  const restoreLocalBackupAsync = useCallback(async () => {
-    setBackupLoading(true);
-    try {
-      const backupRaw = await AsyncStorage.getItem(STORAGE_KEYS.LOCAL_BACKUP);
-      if (!backupRaw) {
-        throw new Error('No local backup found on this device');
-      }
-
       const parsed = JSON.parse(backupRaw);
       return await restoreBackupPayloadAsync(parsed);
     } finally {
@@ -664,8 +602,6 @@ export function GoldProvider({ children }) {
       exportBackupToDirectoryAsync,
       exportBackupToFileAsync,
       importBackupAsync,
-      saveLocalBackupAsync,
-      restoreLocalBackupAsync,
       getRateForCarat,
       calcProfitLoss,
       calcInflationBeat,

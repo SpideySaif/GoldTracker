@@ -12,32 +12,11 @@ import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR } from '../utils/formatters';
 import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
+import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachment } from '../utils/attachments';
 
 const CARATS = ['24K', '22K', '18K', '14K'];
 const JEWELRY_TYPES = ['Necklace', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 const GST_RATE = 3; // India gold GST
-
-function createAttachment(kind, asset, index = 0) {
-  const fallbackName = kind === 'bill'
-    ? `Bill ${Date.now() + index}`
-    : `Jewellery Photo ${Date.now() + index}`;
-
-  return {
-    id: `${kind}-${Date.now()}-${index}-${Math.round(Math.random() * 100000)}`,
-    kind,
-    name: asset.fileName || asset.name || fallbackName,
-    uri: asset.uri,
-    mimeType: asset.mimeType || null,
-    size: asset.fileSize || asset.size || null,
-  };
-}
-
-function isImageAttachment(attachment) {
-  if (!attachment) return false;
-  if (attachment.kind === 'photo') return true;
-  if (attachment.mimeType?.startsWith('image/')) return true;
-  return /\.(png|jpe?g|webp|heic|heif)$/i.test(attachment.name || attachment.uri || '');
-}
 
 function OptionPicker({ label, options, value, onChange }) {
   return (
@@ -176,14 +155,18 @@ export default function AddHoldingScreen() {
     }));
   }, []);
 
-  const addAttachments = useCallback((kind, assets) => {
+  const addAttachments = useCallback(async (kind, assets) => {
     if (!assets?.length) return;
+
+    const nextAttachments = await Promise.all(
+      assets.map((asset, index) => createAttachmentFromAssetAsync(kind, asset, index))
+    );
 
     setForm(f => ({
       ...f,
       attachments: [
         ...f.attachments,
-        ...assets.map((asset, index) => createAttachment(kind, asset, index)),
+        ...nextAttachments,
       ],
     }));
   }, []);
@@ -208,7 +191,7 @@ export default function AddHoldingScreen() {
     });
 
     if (!result.canceled) {
-      addAttachments('bill', result.assets);
+      await addAttachments('bill', result.assets);
     }
   }, [addAttachments]);
 
@@ -227,7 +210,7 @@ export default function AddHoldingScreen() {
     });
 
     if (!result.canceled) {
-      addAttachments('photo', result.assets);
+      await addAttachments('photo', result.assets);
     }
   }, [addAttachments]);
 
@@ -614,7 +597,7 @@ export default function AddHoldingScreen() {
                 <View key={attachment.id} style={styles.attachmentItem}>
                   {isImageAttachment(attachment) ? (
                     <Image
-                      source={{ uri: attachment.uri }}
+                      source={{ uri: getAttachmentPreviewUri(attachment) }}
                       style={styles.attachmentThumb}
                     />
                   ) : (

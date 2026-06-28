@@ -3,19 +3,18 @@ import {
   View, Text, ScrollView, TouchableOpacity, Image, Modal, Pressable,
   StyleSheet, Alert, Linking,
 } from 'react-native';
+import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent, formatGrams } from '../utils/formatters';
 import { formatHoldingDate } from '../utils/holdingDates';
-
-function isImageAttachment(attachment) {
-  if (!attachment) return false;
-  if (attachment.kind === 'photo') return true;
-  if (attachment.mimeType?.startsWith('image/')) return true;
-  return /\.(png|jpe?g|webp|heic|heif)$/i.test(attachment.name || attachment.uri || '');
-}
+import {
+  getAttachmentPreviewUri,
+  isImageAttachment,
+  materializeAttachmentFileAsync,
+} from '../utils/attachments';
 
 function DetailRow({ label, value, valueColor, bold }) {
   return (
@@ -126,12 +125,30 @@ export default function HoldingDetailScreen() {
   };
 
   const handleOpenAttachment = async (attachment) => {
-    const supported = await Linking.canOpenURL(attachment.uri);
+    const fileUri = await materializeAttachmentFileAsync(attachment);
+    const supported = await Linking.canOpenURL(fileUri);
     if (!supported) {
       Alert.alert('Cannot open file', 'This attachment cannot be opened on this device.');
       return;
     }
-    await Linking.openURL(attachment.uri);
+    await Linking.openURL(fileUri);
+  };
+
+  const handleDownloadAttachment = async (attachment) => {
+    try {
+      const fileUri = await materializeAttachmentFileAsync(attachment);
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert('Sharing unavailable', 'This device does not support saving or sharing files from the app.');
+        return;
+      }
+
+      await Sharing.shareAsync(fileUri, {
+        mimeType: attachment.mimeType || undefined,
+        dialogTitle: 'Save or share attachment',
+      });
+    } catch (error) {
+      Alert.alert('Download failed', error.message || 'Could not prepare this attachment.');
+    }
   };
 
   return (
@@ -228,19 +245,18 @@ export default function HoldingDetailScreen() {
                   <TouchableOpacity
                     key={attachment.id}
                     style={styles.photoCard}
-                    onPress={() => setPreviewUri(attachment.uri)}
+                    onPress={() => setPreviewUri(getAttachmentPreviewUri(attachment))}
                   >
-                    <Image source={{ uri: attachment.uri }} style={styles.photoThumb} />
+                    <Image source={{ uri: getAttachmentPreviewUri(attachment) }} style={styles.photoThumb} />
                     <Text style={styles.photoName} numberOfLines={1}>{attachment.name}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
             ) : null}
             {fileAttachments.map(attachment => (
-              <TouchableOpacity
+              <View
                 key={attachment.id}
                 style={styles.attachmentRow}
-                onPress={() => handleOpenAttachment(attachment)}
               >
                 <View style={styles.attachmentFileBadge}>
                   <Text style={styles.attachmentFileBadgeText}>BILL</Text>
@@ -249,8 +265,15 @@ export default function HoldingDetailScreen() {
                   <Text style={styles.attachmentName}>{attachment.name}</Text>
                   <Text style={styles.attachmentMeta}>Bill / receipt</Text>
                 </View>
-                <Text style={styles.attachmentOpen}>OPEN</Text>
-              </TouchableOpacity>
+                <View style={styles.attachmentActions}>
+                  <TouchableOpacity onPress={() => handleOpenAttachment(attachment)}>
+                    <Text style={styles.attachmentOpen}>OPEN</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleDownloadAttachment(attachment)}>
+                    <Text style={styles.attachmentOpen}>SAVE</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             ))}
           </SectionCard>
         ) : null}
@@ -378,6 +401,7 @@ const styles = StyleSheet.create({
   attachmentName: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
   attachmentMeta: { color: COLORS.textSub, fontSize: 11, marginTop: 4 },
   attachmentOpen: { color: COLORS.gold, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
+  attachmentActions: { gap: 10, alignItems: 'flex-end' },
   previewBackdrop: {
     flex: 1, backgroundColor: 'rgba(0,0,0,0.92)',
     alignItems: 'center', justifyContent: 'center', padding: 20,

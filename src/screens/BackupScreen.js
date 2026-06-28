@@ -35,8 +35,6 @@ export default function BackupScreen() {
     exportBackupToDirectoryAsync,
     exportBackupToFileAsync,
     importBackupAsync,
-    saveLocalBackupAsync,
-    restoreLocalBackupAsync,
   } = useGold();
   const [saveModalVisible, setSaveModalVisible] = useState(false);
   const [customFileName, setCustomFileName] = useState('');
@@ -138,43 +136,17 @@ export default function BackupScreen() {
         ]
       );
     } catch (error) {
-      Alert.alert('File selection failed', error.message || 'Could not open the file picker.');
+      if (
+        error?.message?.toLowerCase?.().includes('cancel') ||
+        error?.code === 'ERR_CANCELED' ||
+        error?.code === 'DOCUMENT_PICKER_CANCELED'
+      ) {
+        return;
+      }
+
+      Alert.alert('Save failed', error.message || 'Could not open the file picker.');
     }
   }, [exportBackupToFileAsync]);
-
-  const handleLocalBackup = useCallback(async () => {
-    try {
-      const result = await saveLocalBackupAsync();
-      Alert.alert(
-        'Saved on this device',
-        `${result.holdingsCount} holdings stored in a local restore point on this phone.`
-      );
-    } catch (error) {
-      Alert.alert('Local backup failed', error.message || 'Could not save a local backup.');
-    }
-  }, [saveLocalBackupAsync]);
-
-  const handleLocalRestore = useCallback(async () => {
-    Alert.alert(
-      'Restore local backup',
-      'This will replace the current app data with the last backup saved on this device.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Restore',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const result = await restoreLocalBackupAsync();
-              Alert.alert('Restore complete', `${result.holdingsCount} holdings restored from local backup.`);
-            } catch (error) {
-              Alert.alert('Restore failed', error.message || 'Could not restore the local backup.');
-            }
-          },
-        },
-      ]
-    );
-  }, [restoreLocalBackupAsync]);
 
   return (
     <ScrollView
@@ -190,30 +162,8 @@ export default function BackupScreen() {
         <Text style={styles.cardLabel}>LAST SYNCED</Text>
         <Text style={styles.statusValue}>{formatSyncTime(backupMeta?.lastSyncedAt)}</Text>
         <Text style={styles.statusMeta}>Last backup: {formatSyncTime(backupMeta?.lastBackupAt)}</Text>
-        <Text style={styles.statusMeta}>Last local backup: {formatSyncTime(backupMeta?.lastLocalBackupAt)}</Text>
         <Text style={styles.statusMeta}>Last restore: {formatSyncTime(backupMeta?.lastRestoreAt)}</Text>
         <Text style={styles.statusMeta}>Holdings in this device: {holdings.length}</Text>
-      </View>
-
-      <View style={styles.actionsCard}>
-        <Text style={styles.cardLabel}>THIS DEVICE</Text>
-        <Text style={styles.cardText}>
-          Save a restore point inside the phone so you can roll back later without picking a file.
-        </Text>
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={handleLocalBackup}
-          disabled={backupLoading}
-        >
-          <Text style={styles.primaryBtnText}>{backupLoading ? 'WORKING...' : 'BACKUP TO LOCAL STORAGE'}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.secondaryBtn}
-          onPress={handleLocalRestore}
-          disabled={backupLoading}
-        >
-          <Text style={styles.secondaryBtnText}>RESTORE LOCAL BACKUP</Text>
-        </TouchableOpacity>
       </View>
 
       <View style={styles.actionsCard}>
@@ -256,13 +206,12 @@ export default function BackupScreen() {
 
       <View style={styles.infoCard}>
         <Text style={styles.cardLabel}>HOW IT WORKS</Text>
-        <Text style={styles.infoLine}>1. Tap `Backup to Local Storage` to keep a restore point on the same phone.</Text>
-        <Text style={styles.infoLine}>2. Tap `Save to Chosen Folder` to pick a folder and file name for a portable backup file.</Text>
-        <Text style={styles.infoLine}>3. Or tap `Choose Backup File` to overwrite an existing backup `.json` file you select.</Text>
-        <Text style={styles.infoLine}>4. On another phone, install the app and open this Sync tab.</Text>
-        <Text style={styles.infoLine}>5. Tap `Restore from File` and choose the saved backup file.</Text>
+        <Text style={styles.infoLine}>1. Tap `Save to Chosen Folder` to pick a folder and file name for a portable backup file.</Text>
+        <Text style={styles.infoLine}>2. Or tap `Choose Backup File` to overwrite an existing backup `.json` file you select.</Text>
+        <Text style={styles.infoLine}>3. On another phone, install the app and open this Sync tab.</Text>
+        <Text style={styles.infoLine}>4. Tap `Restore from File` and choose the saved backup file.</Text>
         <Text style={styles.infoNote}>
-          Both restore options replace the current local app data on the device. The local backup stays on the same phone, while the exported file is meant for moving data between phones or keeping a copy in any folder you choose.
+          Restoring replaces the current local app data on the device. The exported file is meant for moving data between phones or keeping a copy in any folder you choose.
         </Text>
       </View>
 
