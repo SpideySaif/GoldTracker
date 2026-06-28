@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseHoldingDate } from '../utils/holdingDates';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Directory, File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 const GoldContext = createContext(null);
@@ -12,6 +13,7 @@ const STORAGE_KEYS = {
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
   BACKUP_META: '@gold_backup_meta',
+  LOCAL_BACKUP: '@gold_local_backup',
 };
 
 const BACKUP_VERSION = 1;
@@ -289,26 +291,87 @@ export function GoldProvider({ children }) {
     await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(updated));
   }, []);
 
+  const buildBackupPayloadAsync = useCallback(async () => {
+    const serializedHoldings = await Promise.all(
+      holdings.map(async holding => ({
+        ...holding,
+        attachments: await Promise.all(
+          (holding.attachments || []).map(serializeAttachmentForBackup)
+        ),
+      }))
+    );
+
+    return {
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      app: 'GoldVault',
+      holdings: serializedHoldings,
+      liveRates,
+      rateHistory,
+    };
+  }, [holdings, liveRates, rateHistory]);
+
+  const restoreBackupPayloadAsync = useCallback(async (parsed, options = {}) => {
+    if (!parsed || !Array.isArray(parsed.holdings)) {
+      throw new Error('Invalid backup file');
+    }
+
+    const restoredHoldings = await Promise.all(
+      parsed.holdings.map(async holding => {
+        const restoredAttachments = await Promise.all(
+          (holding.attachments || []).map((attachment, index) =>
+            restoreAttachmentFromBackup(
+              attachment,
+              holding.id || `holding-${Date.now()}`,
+              index
+            )
+          )
+        );
+
+        return {
+          ...holding,
+          attachments: restoredAttachments,
+        };
+      })
+    );
+
+    setHoldings(restoredHoldings);
+    await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings));
+
+    if (parsed.liveRates) {
+      setLiveRates(parsed.liveRates);
+      await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(parsed.liveRates));
+      setLastFetched(parsed.liveRates.timestamp ? new Date(parsed.liveRates.timestamp) : null);
+    }
+
+    if (Array.isArray(parsed.rateHistory)) {
+      setRateHistory(parsed.rateHistory);
+      await AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(parsed.rateHistory));
+    }
+
+    const syncedAt = new Date().toISOString();
+    const nextBackupMeta = {
+      lastSyncedAt: syncedAt,
+      lastBackupAt: options.updateLastBackupAt
+        ? syncedAt
+        : parsed.exportedAt || backupMeta?.lastBackupAt || null,
+      lastRestoreAt: syncedAt,
+      lastLocalBackupAt: options.updateLastLocalBackupAt
+        ? syncedAt
+        : backupMeta?.lastLocalBackupAt || null,
+    };
+    setBackupMeta(nextBackupMeta);
+    await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
+    return {
+      holdingsCount: restoredHoldings.length,
+    };
+  }, [backupMeta]);
+
   const exportBackupAsync = useCallback(async () => {
     setBackupLoading(true);
     try {
-      const serializedHoldings = await Promise.all(
-        holdings.map(async holding => ({
-          ...holding,
-          attachments: await Promise.all(
-            (holding.attachments || []).map(serializeAttachmentForBackup)
-          ),
-        }))
-      );
-
-      const payload = {
-        version: BACKUP_VERSION,
-        exportedAt: new Date().toISOString(),
-        app: 'GoldVault',
-        holdings: serializedHoldings,
-        liveRates,
-        rateHistory,
-      };
+      const payload = await buildBackupPayloadAsync();
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const backupUri = `${FileSystem.cacheDirectory}goldvault-backup-${timestamp}.json`;
@@ -332,18 +395,102 @@ export function GoldProvider({ children }) {
         lastSyncedAt: syncedAt,
         lastBackupAt: syncedAt,
         lastRestoreAt: backupMeta?.lastRestoreAt || null,
+        lastLocalBackupAt: backupMeta?.lastLocalBackupAt || null,
       };
       setBackupMeta(nextBackupMeta);
       await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
 
       return {
-        holdingsCount: serializedHoldings.length,
+        holdingsCount: payload.holdings.length,
         backupUri,
       };
     } finally {
       setBackupLoading(false);
     }
-  }, [holdings, liveRates, rateHistory, backupMeta]);
+  }, [buildBackupPayloadAsync, backupMeta]);
+
+  const exportBackupToDirectoryAsync = useCallback(async (directoryUri, fileName) => {
+    setBackupLoading(true);
+    try {
+      const payload = await buildBackupPayloadAsync();
+      const targetDirectory = new Directory(directoryUri);
+      const normalizedName = (fileName || '').trim() || `goldvault-backup-${Date.now()}.json`;
+      const finalName = normalizedName.toLowerCase().endsWith('.json')
+        ? normalizedName
+        : `${normalizedName}.json`;
+      const backupFile = targetDirectory.createFile(finalName, 'application/json');
+      backupFile.write(JSON.stringify(payload));
+
+      const syncedAt = new Date().toISOString();
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: syncedAt,
+        lastRestoreAt: backupMeta?.lastRestoreAt || null,
+        lastLocalBackupAt: backupMeta?.lastLocalBackupAt || null,
+      };
+      setBackupMeta(nextBackupMeta);
+      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
+      return {
+        holdingsCount: payload.holdings.length,
+        backupUri: backupFile.uri,
+        fileName: finalName,
+      };
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [buildBackupPayloadAsync, backupMeta]);
+
+  const exportBackupToFileAsync = useCallback(async (fileUri) => {
+    setBackupLoading(true);
+    try {
+      const payload = await buildBackupPayloadAsync();
+      const targetFile = new File(fileUri);
+      targetFile.write(JSON.stringify(payload));
+
+      const syncedAt = new Date().toISOString();
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: syncedAt,
+        lastRestoreAt: backupMeta?.lastRestoreAt || null,
+        lastLocalBackupAt: backupMeta?.lastLocalBackupAt || null,
+      };
+      setBackupMeta(nextBackupMeta);
+      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
+      return {
+        holdingsCount: payload.holdings.length,
+        backupUri: targetFile.uri,
+        fileName: targetFile.name,
+      };
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [buildBackupPayloadAsync, backupMeta]);
+
+  const saveLocalBackupAsync = useCallback(async () => {
+    setBackupLoading(true);
+    try {
+      const payload = await buildBackupPayloadAsync();
+      await AsyncStorage.setItem(STORAGE_KEYS.LOCAL_BACKUP, JSON.stringify(payload));
+
+      const syncedAt = new Date().toISOString();
+      const nextBackupMeta = {
+        lastSyncedAt: syncedAt,
+        lastBackupAt: backupMeta?.lastBackupAt || null,
+        lastRestoreAt: backupMeta?.lastRestoreAt || null,
+        lastLocalBackupAt: syncedAt,
+      };
+      setBackupMeta(nextBackupMeta);
+      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
+
+      return {
+        holdingsCount: payload.holdings.length,
+      };
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [buildBackupPayloadAsync, backupMeta]);
 
   const importBackupAsync = useCallback(async (backupUri) => {
     setBackupLoading(true);
@@ -352,60 +499,26 @@ export function GoldProvider({ children }) {
         encoding: FileSystem.EncodingType.UTF8,
       });
       const parsed = JSON.parse(backupRaw);
-
-      if (!parsed || !Array.isArray(parsed.holdings)) {
-        throw new Error('Invalid backup file');
-      }
-
-      const restoredHoldings = await Promise.all(
-        parsed.holdings.map(async holding => {
-          const restoredAttachments = await Promise.all(
-            (holding.attachments || []).map((attachment, index) =>
-              restoreAttachmentFromBackup(
-                attachment,
-                holding.id || `holding-${Date.now()}`,
-                index
-              )
-            )
-          );
-
-          return {
-            ...holding,
-            attachments: restoredAttachments,
-          };
-        })
-      );
-
-      setHoldings(restoredHoldings);
-      await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings));
-
-      if (parsed.liveRates) {
-        setLiveRates(parsed.liveRates);
-        await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(parsed.liveRates));
-        setLastFetched(parsed.liveRates.timestamp ? new Date(parsed.liveRates.timestamp) : null);
-      }
-
-      if (Array.isArray(parsed.rateHistory)) {
-        setRateHistory(parsed.rateHistory);
-        await AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(parsed.rateHistory));
-      }
-
-      const syncedAt = new Date().toISOString();
-      const nextBackupMeta = {
-        lastSyncedAt: syncedAt,
-        lastBackupAt: parsed.exportedAt || backupMeta?.lastBackupAt || null,
-        lastRestoreAt: syncedAt,
-      };
-      setBackupMeta(nextBackupMeta);
-      await AsyncStorage.setItem(STORAGE_KEYS.BACKUP_META, JSON.stringify(nextBackupMeta));
-
-      return {
-        holdingsCount: restoredHoldings.length,
-      };
+      return await restoreBackupPayloadAsync(parsed);
     } finally {
       setBackupLoading(false);
     }
-  }, [backupMeta]);
+  }, [restoreBackupPayloadAsync]);
+
+  const restoreLocalBackupAsync = useCallback(async () => {
+    setBackupLoading(true);
+    try {
+      const backupRaw = await AsyncStorage.getItem(STORAGE_KEYS.LOCAL_BACKUP);
+      if (!backupRaw) {
+        throw new Error('No local backup found on this device');
+      }
+
+      const parsed = JSON.parse(backupRaw);
+      return await restoreBackupPayloadAsync(parsed);
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [restoreBackupPayloadAsync]);
 
   const addHolding = useCallback(async (holding) => {
     const newHolding = {
@@ -548,7 +661,11 @@ export function GoldProvider({ children }) {
       deleteHolding,
       refreshRates,
       exportBackupAsync,
+      exportBackupToDirectoryAsync,
+      exportBackupToFileAsync,
       importBackupAsync,
+      saveLocalBackupAsync,
+      restoreLocalBackupAsync,
       getRateForCarat,
       calcProfitLoss,
       calcInflationBeat,

@@ -1,10 +1,18 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
-import { Text } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as LocalAuthentication from 'expo-local-authentication';
 
 import { GoldProvider } from './src/context/GoldContext';
 import DashboardScreen from './src/screens/DashboardScreen';
@@ -18,6 +26,36 @@ import { COLORS } from './src/utils/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+
+function LockScreen({ status, onUnlockPress, authAvailable }) {
+  const statusText = {
+    checking: 'Checking device security...',
+    prompting: 'Confirm your identity to open GoldVault.',
+    failed: authAvailable
+      ? 'Unlock failed or was cancelled. Try again with fingerprint, Face ID, or your screen lock.'
+      : 'Device authentication is not available on this phone yet.',
+  };
+
+  return (
+    <View style={styles.lockScreen}>
+      <View style={styles.lockCard}>
+        <Text style={styles.lockEyebrow}>GOLDVAULT</Text>
+        <Text style={styles.lockTitle}>App Locked</Text>
+        <Text style={styles.lockBody}>{statusText[status] || statusText.checking}</Text>
+
+        {status !== 'checking' ? (
+          <TouchableOpacity style={styles.unlockButton} onPress={onUnlockPress}>
+            <Text style={styles.unlockButtonText}>
+              {authAvailable ? 'UNLOCK APP' : 'CONTINUE'}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <ActivityIndicator size="small" color={COLORS.gold} />
+        )}
+      </View>
+    </View>
+  );
+}
 
 function TabIcon({ name, focused }) {
   const icons = {
@@ -118,26 +156,160 @@ function MainTabs() {
   );
 }
 
+function AppShell() {
+  const [lockStatus, setLockStatus] = useState('checking');
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [authAvailable, setAuthAvailable] = useState(true);
+  const appStateRef = useRef(AppState.currentState);
+  const authInFlightRef = useRef(false);
+
+  const authenticateAsync = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
+    setLockStatus('prompting');
+
+    try {
+      const [hasHardware, isEnrolled] = await Promise.all([
+        LocalAuthentication.hasHardwareAsync(),
+        LocalAuthentication.isEnrolledAsync(),
+      ]);
+
+      if (!hasHardware || !isEnrolled) {
+        setAuthAvailable(false);
+        setIsUnlocked(true);
+        setLockStatus('failed');
+        return;
+      }
+
+      setAuthAvailable(true);
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Unlock GoldVault',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: false,
+      });
+
+      if (result.success) {
+        setIsUnlocked(true);
+        setLockStatus('prompting');
+      } else {
+        setIsUnlocked(false);
+        setLockStatus('failed');
+      }
+    } catch (error) {
+      console.warn('Local authentication error:', error);
+      setIsUnlocked(false);
+      setLockStatus('failed');
+    } finally {
+      authInFlightRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    authenticateAsync();
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', nextState => {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+
+      if ((previousState === 'background' || previousState === 'inactive') && nextState === 'active') {
+        setIsUnlocked(false);
+        authenticateAsync();
+      }
+    });
+
+    return () => subscription.remove();
+  }, []);
+
+  if (!isUnlocked) {
+    return (
+      <LockScreen
+        status={lockStatus}
+        onUnlockPress={authenticateAsync}
+        authAvailable={authAvailable}
+      />
+    );
+  }
+
+  return (
+    <NavigationContainer>
+      <StatusBar style="light" />
+      <Stack.Navigator screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="MainTabs" component={MainTabs} />
+        <Stack.Screen
+          name="AddHolding"
+          component={AddHoldingScreen}
+          options={{ presentation: 'modal' }}
+        />
+        <Stack.Screen
+          name="HoldingDetail"
+          component={HoldingDetailScreen}
+        />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
       <GoldProvider>
-        <NavigationContainer>
-          <StatusBar style="light" />
-          <Stack.Navigator screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="MainTabs" component={MainTabs} />
-            <Stack.Screen
-              name="AddHolding"
-              component={AddHoldingScreen}
-              options={{ presentation: 'modal' }}
-            />
-            <Stack.Screen
-              name="HoldingDetail"
-              component={HoldingDetailScreen}
-            />
-          </Stack.Navigator>
-        </NavigationContainer>
+        <AppShell />
       </GoldProvider>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  lockScreen: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  lockCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.goldDark,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+  },
+  lockEyebrow: {
+    color: COLORS.gold,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 12,
+  },
+  lockTitle: {
+    color: COLORS.text,
+    fontSize: 28,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  lockBody: {
+    color: COLORS.textSub,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  unlockButton: {
+    width: '100%',
+    backgroundColor: COLORS.gold,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  unlockButtonText: {
+    color: '#000',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+});
