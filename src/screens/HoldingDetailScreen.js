@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, Image, Modal, Pressable,
   StyleSheet, Alert, Linking,
@@ -84,6 +84,8 @@ function InflationBadge({ result }) {
 }
 
 export default function HoldingDetailScreen() {
+  const PREVIEW_MIN_SCALE = 1;
+  const PREVIEW_MAX_SCALE = 3;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const route = useRoute();
@@ -104,8 +106,72 @@ export default function HoldingDetailScreen() {
   const currentRate = getRateForCarat(holding.carat);
   const isProfit = pl && pl.profitOnTotal >= 0;
   const [previewUri, setPreviewUri] = useState(null);
+  const [previewScale, setPreviewScale] = useState(PREVIEW_MIN_SCALE);
+  const [previewRotation, setPreviewRotation] = useState(0);
+  const pinchStartDistanceRef = useRef(null);
+  const pinchStartScaleRef = useRef(PREVIEW_MIN_SCALE);
   const photoAttachments = holding.attachments?.filter(isImageAttachment) || [];
   const fileAttachments = holding.attachments?.filter(attachment => !isImageAttachment(attachment)) || [];
+
+  const resetPreviewTransform = () => {
+    setPreviewScale(PREVIEW_MIN_SCALE);
+    setPreviewRotation(0);
+  };
+
+  const closePreview = () => {
+    pinchStartDistanceRef.current = null;
+    pinchStartScaleRef.current = PREVIEW_MIN_SCALE;
+    setPreviewUri(null);
+    resetPreviewTransform();
+  };
+
+  const openPreview = (uri) => {
+    pinchStartDistanceRef.current = null;
+    pinchStartScaleRef.current = PREVIEW_MIN_SCALE;
+    resetPreviewTransform();
+    setPreviewUri(uri);
+  };
+
+  const getTouchDistance = (touches) => {
+    if (!touches || touches.length < 2) return null;
+    const [firstTouch, secondTouch] = touches;
+    const deltaX = firstTouch.pageX - secondTouch.pageX;
+    const deltaY = firstTouch.pageY - secondTouch.pageY;
+    return Math.hypot(deltaX, deltaY);
+  };
+
+  const handlePreviewTouchStart = (event) => {
+    const distance = getTouchDistance(event.nativeEvent.touches);
+    if (!distance) return;
+
+    pinchStartDistanceRef.current = distance;
+    pinchStartScaleRef.current = previewScale;
+  };
+
+  const handlePreviewTouchMove = (event) => {
+    const distance = getTouchDistance(event.nativeEvent.touches);
+    if (!distance || !pinchStartDistanceRef.current) return;
+
+    const scaledValue = pinchStartScaleRef.current * (distance / pinchStartDistanceRef.current);
+    const nextScale = Math.min(PREVIEW_MAX_SCALE, Math.max(PREVIEW_MIN_SCALE, scaledValue));
+    setPreviewScale(nextScale);
+  };
+
+  const handlePreviewTouchEnd = (event) => {
+    const distance = getTouchDistance(event.nativeEvent.touches);
+    if (distance) {
+      pinchStartDistanceRef.current = distance;
+      pinchStartScaleRef.current = previewScale;
+      return;
+    }
+
+    pinchStartDistanceRef.current = null;
+    pinchStartScaleRef.current = previewScale;
+  };
+
+  const handleRotate = (delta) => {
+    setPreviewRotation(currentRotation => currentRotation + delta);
+  };
 
   const handleDelete = () => {
     Alert.alert(
@@ -245,7 +311,7 @@ export default function HoldingDetailScreen() {
                   <TouchableOpacity
                     key={attachment.id}
                     style={styles.photoCard}
-                    onPress={() => setPreviewUri(getAttachmentPreviewUri(attachment))}
+                    onPress={() => openPreview(getAttachmentPreviewUri(attachment))}
                   >
                     <Image source={{ uri: getAttachmentPreviewUri(attachment) }} style={styles.photoThumb} />
                     <Text style={styles.photoName} numberOfLines={1}>{attachment.name}</Text>
@@ -300,14 +366,51 @@ export default function HoldingDetailScreen() {
         visible={!!previewUri}
         animationType="fade"
         transparent
-        onRequestClose={() => setPreviewUri(null)}
+        onRequestClose={closePreview}
       >
-        <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
-          {previewUri ? (
-            <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
-          ) : null}
-          <Text style={styles.previewClose}>TAP ANYWHERE TO CLOSE</Text>
-        </Pressable>
+        <View style={styles.previewBackdrop}>
+          <Pressable
+            style={styles.previewCard}
+            onPress={() => {}}
+            onTouchStart={handlePreviewTouchStart}
+            onTouchMove={handlePreviewTouchMove}
+            onTouchEnd={handlePreviewTouchEnd}
+            onTouchCancel={handlePreviewTouchEnd}
+          >
+            <TouchableOpacity style={styles.previewCloseBtn} onPress={closePreview}>
+              <Text style={styles.previewCloseBtnText}>CLOSE</Text>
+            </TouchableOpacity>
+            {previewUri ? (
+              <Image
+                source={{ uri: previewUri }}
+                style={[
+                  styles.previewImage,
+                  {
+                    transform: [
+                      { scale: previewScale },
+                      { rotate: `${previewRotation}deg` },
+                    ],
+                  },
+                ]}
+                resizeMode="contain"
+              />
+            ) : null}
+            <View style={styles.previewToolbar}>
+              <TouchableOpacity style={styles.previewActionBtn} onPress={() => handleRotate(-90)}>
+                <Text style={styles.previewActionText}>ROTATE -90</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.previewActionBtn} onPress={resetPreviewTransform}>
+                <Text style={styles.previewActionText}>RESET</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.previewActionBtn} onPress={() => handleRotate(90)}>
+                <Text style={styles.previewActionText}>ROTATE +90</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.previewHint}>
+              Pinch to zoom | {previewScale.toFixed(2)}x
+            </Text>
+          </Pressable>
+        </View>
       </Modal>
     </View>
   );
@@ -406,10 +509,35 @@ const styles = StyleSheet.create({
     flex: 1, backgroundColor: 'rgba(0,0,0,0.92)',
     alignItems: 'center', justifyContent: 'center', padding: 20,
   },
-  previewImage: {
-    width: '100%', height: '82%', borderRadius: 16,
+  previewCard: {
+    width: '100%', alignItems: 'center',
   },
-  previewClose: {
+  previewCloseBtn: {
+    alignSelf: 'flex-end',
+    borderWidth: 1, borderColor: COLORS.gold,
+    borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8,
+    backgroundColor: 'rgba(17,17,17,0.9)',
+    marginBottom: 12,
+  },
+  previewCloseBtnText: {
+    color: COLORS.goldLight, fontSize: 11, fontWeight: '700', letterSpacing: 0.5,
+  },
+  previewImage: {
+    width: '100%', height: '72%', borderRadius: 16,
+  },
+  previewToolbar: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+    gap: 8, marginTop: 20,
+  },
+  previewActionBtn: {
+    borderWidth: 1, borderColor: COLORS.gold,
+    borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8,
+    backgroundColor: 'rgba(17,17,17,0.85)',
+  },
+  previewActionText: {
+    color: COLORS.goldLight, fontSize: 11, fontWeight: '700', letterSpacing: 0.5,
+  },
+  previewHint: {
     color: COLORS.goldLight, fontSize: 12, fontWeight: '700',
     letterSpacing: 1, marginTop: 18,
   },
