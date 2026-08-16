@@ -15,7 +15,7 @@ import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachment } from '../utils/attachments';
 
 const CARATS = ['24K', '22K', '18K', '14K'];
-const JEWELRY_TYPES = ['Necklace', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
+const JEWELRY_TYPES = ['Necklace', 'Chain', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 const GST_RATE = 3; // India gold GST
 
 function OptionPicker({ label, options, value, onChange }) {
@@ -786,7 +786,7 @@ export default function AddHoldingScreen() {
           <View style={styles.fieldLabelRow}>
             <Text style={[styles.fieldLabel, styles.exchangeFieldLabel]}>OLD JEWELLERY EXCHANGE</Text>
             <TouchableOpacity style={[styles.autofillBtn, styles.addOldJewelleryBtn]} onPress={addOldJewelleryExchange}>
-              <Text style={styles.autofillText}>+ ADD OLD</Text>
+              <Text style={styles.autofillText}>+ ADD</Text>
             </TouchableOpacity>
           </View>
           <Text style={[styles.fieldHint, { marginTop: -8, marginBottom: 12 }]}>

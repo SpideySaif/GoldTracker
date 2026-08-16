@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, RefreshControl,
+  StyleSheet, RefreshControl, Modal, Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -12,6 +12,7 @@ import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 
 const FILTERS = ['All', '24K', '22K', '18K', 'Old jewellery'];
 const SORT_OPTIONS = ['Date', 'Value', 'P&L%', 'Grams'];
+const TYPE_FILTERS = ['All', 'Necklace', 'Chain', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 
 function HoldingCard({ holding, onPress, calcProfitLoss, soldProfitLoss }) {
   const pl = soldProfitLoss || calcProfitLoss(holding);
@@ -79,14 +80,17 @@ export default function PortfolioScreen() {
 
   const [filter, setFilter] = useState('All');
   const [sort, setSort] = useState('Date');
+  const [typeFilter, setTypeFilter] = useState('All');
+  const [typeMenuVisible, setTypeMenuVisible] = useState(false);
 
   const summary = portfolioSummary();
 
   const soldHoldingIds = getSoldHoldingIds();
   const activeHoldings = holdings.filter(holding => !soldHoldingIds.has(holding.id));
   let filtered = holdings.filter(holding => {
-    if (filter === 'Old jewellery') return soldHoldingIds.has(holding.id);
-    return !soldHoldingIds.has(holding.id) && (filter === 'All' || holding.carat === filter);
+    const matchesType = typeFilter === 'All' || holding.jewelryType === typeFilter;
+    if (filter === 'Old jewellery') return soldHoldingIds.has(holding.id) && matchesType;
+    return !soldHoldingIds.has(holding.id) && (filter === 'All' || holding.carat === filter) && matchesType;
   });
 
   filtered = [...filtered].sort((a, b) => {
@@ -187,6 +191,10 @@ export default function PortfolioScreen() {
                 <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>{f}</Text>
               </TouchableOpacity>
             ))}
+            <TouchableOpacity style={styles.typeDropdown} onPress={() => setTypeMenuVisible(true)}>
+              <Text style={styles.typeDropdownText}>Type: {typeFilter}</Text>
+              <Text style={styles.typeDropdownArrow}>▾</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginLeft: 8 }}>
@@ -228,6 +236,36 @@ export default function PortfolioScreen() {
       )}
 
       <View style={{ height: 32 }} />
+
+      <Modal
+        visible={typeMenuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTypeMenuVisible(false)}
+      >
+        <Pressable style={styles.typeModalBackdrop} onPress={() => setTypeMenuVisible(false)}>
+          <Pressable style={styles.typeModalCard} onPress={() => {}}>
+            <Text style={styles.typeModalTitle}>FILTER BY TYPE</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {TYPE_FILTERS.map(type => (
+                <TouchableOpacity
+                  key={type}
+                  style={[styles.typeModalOption, typeFilter === type && styles.typeModalOptionActive]}
+                  onPress={() => {
+                    setTypeFilter(type);
+                    setTypeMenuVisible(false);
+                  }}
+                >
+                  <Text style={[styles.typeModalOptionText, typeFilter === type && styles.typeModalOptionTextActive]}>
+                    {type}
+                  </Text>
+                  {typeFilter === type ? <Text style={styles.typeModalSelected}>✓</Text> : null}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
@@ -274,6 +312,29 @@ const styles = StyleSheet.create({
   compValue: { width: 72, fontSize: 11, color: COLORS.textSub, textAlign: 'right' },
 
   controlsRow: { flexDirection: 'row', marginBottom: 12, gap: 8 },
+  typeDropdown: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    minWidth: 110, backgroundColor: COLORS.card, borderWidth: 1,
+    borderColor: COLORS.cardBorder, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7,
+  },
+  typeDropdownText: { color: COLORS.text, fontSize: 12, fontWeight: '600' },
+  typeDropdownArrow: { color: COLORS.gold, fontSize: 14, marginLeft: 16 },
+  typeModalBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 28,
+  },
+  typeModalCard: {
+    width: '100%', maxHeight: '70%', backgroundColor: COLORS.card, borderRadius: 14,
+    borderWidth: 1, borderColor: COLORS.goldDark, padding: 14,
+  },
+  typeModalTitle: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.5, marginBottom: 8 },
+  typeModalOption: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 12, borderTopWidth: 1, borderTopColor: COLORS.divider,
+  },
+  typeModalOptionActive: { backgroundColor: '#1A1500', marginHorizontal: -6, paddingHorizontal: 6 },
+  typeModalOptionText: { color: COLORS.textSub, fontSize: 14, fontWeight: '600' },
+  typeModalOptionTextActive: { color: COLORS.goldLight },
+  typeModalSelected: { color: COLORS.gold, fontSize: 15, fontWeight: '800' },
   filterRow: { flexDirection: 'row', gap: 6 },
   filterBtn: {
     borderWidth: 1, borderColor: COLORS.cardBorder,
