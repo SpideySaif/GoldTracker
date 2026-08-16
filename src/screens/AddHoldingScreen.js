@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity, Image,
-  StyleSheet, Alert, KeyboardAvoidingView, Platform,
+  StyleSheet, Alert, KeyboardAvoidingView, Platform, Modal, Pressable,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
@@ -218,7 +218,7 @@ export default function AddHoldingScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { holdingId } = route.params || {};
-  const { addHolding, updateHolding, holdings, liveRates, getRateForCarat, getSoldHoldingIds } = useGold();
+  const { addHolding, updateHolding, holdings, stores, liveRates, getRateForCarat, getSoldHoldingIds } = useGold();
 
   const today = formatHoldingDate(new Date());
 
@@ -228,6 +228,8 @@ export default function AddHoldingScreen() {
   const [form, setForm] = useState({
     name: existingHolding?.name || '',
     huid: existingHolding?.huid || '',
+    hallmarkingDate: existingHolding?.hallmarkingDate || '',
+    storeId: existingHolding?.storeId || '',
     carat: existingHolding?.carat || '22K',
     grams: existingHolding ? existingHolding.grams.toString() : '',
     jewelryType: existingHolding?.jewelryType || 'Necklace',
@@ -254,7 +256,10 @@ export default function AddHoldingScreen() {
     })),
   });
   const [showPurchaseDatePicker, setShowPurchaseDatePicker] = useState(false);
+  const [showHallmarkingDatePicker, setShowHallmarkingDatePicker] = useState(false);
   const [exchangeDatePickerId, setExchangeDatePickerId] = useState(null);
+  const [storeMenuVisible, setStoreMenuVisible] = useState(false);
+  const selectedStore = stores.find(store => store.id === form.storeId);
 
   const set = useCallback((key, val) => setForm(f => ({ ...f, [key]: val })), []);
   const removeAttachment = useCallback((attachmentId) => {
@@ -290,6 +295,12 @@ export default function AddHoldingScreen() {
     }
 
     set('purchaseDate', formatHoldingDate(selectedDate));
+  }, [set]);
+
+  const handleHallmarkingDateChange = useCallback((event, selectedDate) => {
+    if (Platform.OS === 'android') setShowHallmarkingDatePicker(false);
+    if (event.type === 'dismissed' || !selectedDate) return;
+    set('hallmarkingDate', formatHoldingDate(selectedDate));
   }, [set]);
 
   const updateExchange = useCallback((exchangeId, updates) => {
@@ -476,6 +487,8 @@ export default function AddHoldingScreen() {
     const holding = {
       name: form.name.trim(),
       huid: form.huid.trim(),
+      hallmarkingDate: form.hallmarkingDate || null,
+      storeId: form.storeId || null,
       carat: form.carat,
       grams: parseFloat(form.grams),
       jewelryType: form.jewelryType,
@@ -599,12 +612,57 @@ export default function AddHoldingScreen() {
           ) : null}
         </View>
 
+        <View style={styles.field}>
+          <View style={styles.fieldLabelRow}>
+            <Text style={styles.fieldLabel}>PURCHASE FROM</Text>
+            <TouchableOpacity onPress={() => navigation.navigate('StoreMaster')} style={styles.autofillBtn}>
+              <Text style={styles.autofillText}>MANAGE STORES</Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity style={styles.inputRow} onPress={() => setStoreMenuVisible(true)} activeOpacity={0.7}>
+            <Text style={[styles.dateInputText, !selectedStore && { color: COLORS.muted }]}>
+              {selectedStore?.name || 'Select store (optional)'}
+            </Text>
+            <Text style={styles.dateFormatHint}>▾</Text>
+          </TouchableOpacity>
+        </View>
+
         <InputField
           label="HUID / HALLMARK ID"
           value={form.huid}
           onChange={v => set('huid', v.toUpperCase())}
           placeholder="e.g. HUID1234567890"
         />
+
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>DATE OF HALLMARKING</Text>
+          <TouchableOpacity
+            style={styles.inputRow}
+            onPress={() => setShowHallmarkingDatePicker(current => !current)}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.dateInputText, !form.hallmarkingDate && { color: COLORS.muted }]}>
+              {form.hallmarkingDate || 'Select date (optional)'}
+            </Text>
+            <Text style={styles.dateFormatHint}>dd/MM/yyyy</Text>
+          </TouchableOpacity>
+          {showHallmarkingDatePicker ? (
+            <View style={styles.datePickerWrap}>
+              <DateTimePicker
+                value={parseHoldingDate(form.hallmarkingDate) || new Date()}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                maximumDate={new Date()}
+                onChange={handleHallmarkingDateChange}
+              />
+              {Platform.OS === 'ios' ? (
+                <TouchableOpacity style={styles.datePickerDoneBtn} onPress={() => setShowHallmarkingDatePicker(false)}>
+                  <Text style={styles.datePickerDoneText}>DONE</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
 
         {/* Purchase Rate */}
         <View style={styles.field}>
@@ -871,6 +929,34 @@ export default function AddHoldingScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      <Modal visible={storeMenuVisible} transparent animationType="fade" onRequestClose={() => setStoreMenuVisible(false)}>
+        <Pressable style={styles.storeModalBackdrop} onPress={() => setStoreMenuVisible(false)}>
+          <Pressable style={styles.storeModalCard} onPress={() => {}}>
+            <View style={styles.fieldLabelRow}>
+              <Text style={styles.storeModalTitle}>SELECT STORE</Text>
+              <TouchableOpacity onPress={() => { setStoreMenuVisible(false); navigation.navigate('StoreMaster'); }}>
+                <Text style={styles.storeManageLink}>MANAGE</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <TouchableOpacity style={styles.storeOption} onPress={() => { set('storeId', ''); setStoreMenuVisible(false); }}>
+                <Text style={styles.storeOptionText}>No store</Text>
+                {!form.storeId ? <Text style={styles.storeSelected}>✓</Text> : null}
+              </TouchableOpacity>
+              {stores.map(store => (
+                <TouchableOpacity key={store.id} style={styles.storeOption} onPress={() => { set('storeId', store.id); setStoreMenuVisible(false); }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.storeOptionText}>{store.name}</Text>
+                    {store.address ? <Text style={styles.storeOptionMeta}>{store.address}</Text> : null}
+                  </View>
+                  {form.storeId === store.id ? <Text style={styles.storeSelected}>✓</Text> : null}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -961,6 +1047,14 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.goldMuted,
     borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3,
   },
+  storeModalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 28 },
+  storeModalCard: { maxHeight: '70%', backgroundColor: COLORS.card, borderRadius: 14, borderWidth: 1, borderColor: COLORS.goldDark, padding: 14 },
+  storeModalTitle: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8 },
+  storeManageLink: { color: COLORS.goldLight, fontSize: 10, fontWeight: '800', letterSpacing: 0.7 },
+  storeOption: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderTopWidth: 1, borderTopColor: COLORS.divider },
+  storeOptionText: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
+  storeOptionMeta: { color: COLORS.textSub, fontSize: 11, marginTop: 3 },
+  storeSelected: { color: COLORS.gold, fontSize: 15, fontWeight: '800', marginLeft: 10 },
   addOldJewelleryBtn: { paddingHorizontal: 8, flexShrink: 0 },
   autofillText: { fontSize: 9, color: COLORS.gold, fontWeight: '700', letterSpacing: 0.5 },
 

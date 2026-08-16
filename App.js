@@ -14,6 +14,7 @@ import HoldingDetailScreen from './src/screens/HoldingDetailScreen';
 import LiveRatesScreen from './src/screens/LiveRatesScreen';
 import InflationScreen from './src/screens/InflationScreen';
 import BackupScreen from './src/screens/BackupScreen';
+import StoreMasterScreen from './src/screens/StoreMasterScreen';
 import { COLORS } from './src/utils/theme';
 
 const Tab = createBottomTabNavigator();
@@ -134,6 +135,10 @@ export default function App() {
             <Stack.Screen
               name="HoldingDetail"
               component={HoldingDetailScreen}
+            />
+            <Stack.Screen
+              name="StoreMaster"
+              component={StoreMasterScreen}
             />
           </Stack.Navigator>
         </NavigationContainer>

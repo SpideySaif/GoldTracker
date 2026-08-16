@@ -13,13 +13,14 @@ const GoldContext = createContext(null);
 
 const STORAGE_KEYS = {
   HOLDINGS: '@gold_holdings',
+  STORES: '@gold_stores',
   RATE_CACHE: '@gold_rate_cache',
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
   BACKUP_META: '@gold_backup_meta',
 };
 
-const BACKUP_VERSION = 2;
+const BACKUP_VERSION = 3;
 const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}goldvault-attachments/`;
 
 function getLocalDayKey(value = new Date()) {
@@ -223,6 +224,7 @@ async function fetchLiveGoldRate() {
 
 export function GoldProvider({ children }) {
   const [holdings, setHoldings] = useState([]);
+  const [stores, setStores] = useState([]);
   const [liveRates, setLiveRates] = useState(null);
   const [rateHistory, setRateHistory] = useState([]);
   const [rateLoading, setRateLoading] = useState(false);
@@ -238,14 +240,16 @@ export function GoldProvider({ children }) {
 
   async function loadStoredData() {
     try {
-      const [holdingsRaw, rateRaw, historyRaw, backupMetaRaw] = await Promise.all([
+      const [holdingsRaw, storesRaw, rateRaw, historyRaw, backupMetaRaw] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.HOLDINGS),
+        AsyncStorage.getItem(STORAGE_KEYS.STORES),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_CACHE),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_HISTORY),
         AsyncStorage.getItem(STORAGE_KEYS.BACKUP_META),
       ]);
 
       if (holdingsRaw) setHoldings(JSON.parse(holdingsRaw));
+      if (storesRaw) setStores(JSON.parse(storesRaw));
       if (rateRaw) {
         const cached = JSON.parse(rateRaw);
         setLiveRates(cached);
@@ -338,6 +342,37 @@ export function GoldProvider({ children }) {
     await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(updated));
   }, []);
 
+  const saveStores = useCallback(async (updated) => {
+    setStores(updated);
+    await AsyncStorage.setItem(STORAGE_KEYS.STORES, JSON.stringify(updated));
+  }, []);
+
+  const addStore = useCallback(async (store) => {
+    const newStore = {
+      ...store,
+      id: `store-${Date.now()}-${Math.round(Math.random() * 100000)}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await saveStores([...stores, newStore]);
+    return newStore;
+  }, [stores, saveStores]);
+
+  const updateStore = useCallback(async (id, updates) => {
+    const updated = stores.map(store => store.id === id
+      ? { ...store, ...updates, updatedAt: new Date().toISOString() }
+      : store
+    );
+    await saveStores(updated);
+  }, [stores, saveStores]);
+
+  const deleteStore = useCallback(async (id) => {
+    if (holdings.some(holding => holding.storeId === id)) {
+      throw new Error('This store is used by one or more holdings. Edit it instead, or change those holdings first.');
+    }
+    await saveStores(stores.filter(store => store.id !== id));
+  }, [holdings, stores, saveStores]);
+
   const buildBackupPayloadAsync = useCallback(async () => {
     const serializedHoldings = await Promise.all(
       holdings.map(async holding => ({
@@ -356,10 +391,11 @@ export function GoldProvider({ children }) {
       exportedAt: new Date().toISOString(),
       app: 'GoldVault',
       holdings: serializedHoldings,
+      stores: stores.map(store => ({ ...store })),
       liveRates,
       rateHistory,
     };
-  }, [holdings, liveRates, rateHistory]);
+  }, [holdings, stores, liveRates, rateHistory]);
 
   const restoreBackupPayloadAsync = useCallback(async (parsed, options = {}) => {
     if (!parsed || !Array.isArray(parsed.holdings)) {
@@ -394,8 +430,15 @@ export function GoldProvider({ children }) {
       })
     );
 
+    // Backups created before the store master existed do not have this field.
+    const restoredStores = Array.isArray(parsed.stores) ? parsed.stores : [];
+
     setHoldings(restoredHoldings);
-    await AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings));
+    setStores(restoredStores);
+    await Promise.all([
+      AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings)),
+      AsyncStorage.setItem(STORAGE_KEYS.STORES, JSON.stringify(restoredStores)),
+    ]);
 
     if (parsed.liveRates) {
       setLiveRates(parsed.liveRates);
@@ -421,6 +464,7 @@ export function GoldProvider({ children }) {
 
     return {
       holdingsCount: restoredHoldings.length,
+      storesCount: restoredStores.length,
     };
   }, [backupMeta]);
 
@@ -457,6 +501,7 @@ export function GoldProvider({ children }) {
 
       return {
         holdingsCount: payload.holdings.length,
+        storesCount: payload.stores.length,
         backupUri,
       };
     } finally {
@@ -487,6 +532,7 @@ export function GoldProvider({ children }) {
 
       return {
         holdingsCount: payload.holdings.length,
+        storesCount: payload.stores.length,
         backupUri: backupFile.uri,
         fileName: finalName,
       };
@@ -514,6 +560,7 @@ export function GoldProvider({ children }) {
 
       return {
         holdingsCount: payload.holdings.length,
+        storesCount: payload.stores.length,
         backupUri: targetFile.uri,
         fileName: targetFile.name,
       };
@@ -703,6 +750,7 @@ export function GoldProvider({ children }) {
   return (
     <GoldContext.Provider value={{
       holdings,
+      stores,
       liveRates,
       rateHistory,
       rateLoading,
@@ -713,6 +761,9 @@ export function GoldProvider({ children }) {
       addHolding,
       updateHolding,
       deleteHolding,
+      addStore,
+      updateStore,
+      deleteStore,
       refreshRates,
       setManualRates,
       exportBackupAsync,

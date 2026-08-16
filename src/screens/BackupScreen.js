@@ -49,7 +49,7 @@ export default function BackupScreen() {
       const result = await exportBackupAsync();
       Alert.alert(
         'Backup ready',
-        `${result.holdingsCount} holdings prepared. Choose Google Drive in the share sheet to save the backup file.`
+        `${result.holdingsCount} holdings and ${result.storesCount} stores prepared. Choose Google Drive in the share sheet to save the backup file.`
       );
     } catch (error) {
       Alert.alert('Backup failed', error.message || 'Could not create backup file.');
@@ -67,7 +67,7 @@ export default function BackupScreen() {
       setCustomFileName('');
       Alert.alert(
         'Backup saved',
-        `${result.holdingsCount} holdings exported to ${result.fileName}.`
+        `${result.holdingsCount} holdings and ${result.storesCount} stores exported to ${result.fileName}.`
       );
     } catch (error) {
       Alert.alert('Save failed', error.message || 'Could not save the backup to the selected folder.');
@@ -94,7 +94,7 @@ export default function BackupScreen() {
             onPress: async () => {
               try {
                 const result = await importBackupAsync(picked.assets[0].uri);
-                Alert.alert('Restore complete', `${result.holdingsCount} holdings restored from backup.`);
+                Alert.alert('Restore complete', `${result.holdingsCount} holdings and ${result.storesCount} stores restored from backup.`);
               } catch (error) {
                 Alert.alert('Restore failed', error.message || 'Could not restore backup file.');
               }
@@ -126,7 +126,7 @@ export default function BackupScreen() {
                 const result = await exportBackupToFileAsync(fileUri);
                 Alert.alert(
                   'Backup saved',
-                  `${result.holdingsCount} holdings exported into ${result.fileName}.`
+                  `${result.holdingsCount} holdings and ${result.storesCount} stores exported into ${result.fileName}.`
                 );
               } catch (error) {
                 Alert.alert('Save failed', error.message || 'Could not overwrite the selected file.');

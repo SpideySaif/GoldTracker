@@ -91,11 +91,12 @@ export default function HoldingDetailScreen() {
   const route = useRoute();
   const { holdingId } = route.params;
   const {
-    holdings, deleteHolding, calcProfitLoss, calcOldJewelleryProfitLoss,
+    holdings, stores, deleteHolding, calcProfitLoss, calcOldJewelleryProfitLoss,
     calcInflationBeat, liveRates, getRateForCarat,
   } = useGold();
 
   const holding = holdings.find(h => h.id === holdingId);
+  const store = stores.find(item => item.id === holding?.storeId);
   if (!holding) {
     return (
       <View style={styles.container}>
@@ -303,7 +304,9 @@ export default function HoldingDetailScreen() {
           <DetailRow label="Weight" value={formatGrams(holding.grams)} />
           <DetailRow label="Carat / Purity" value={holding.carat} />
           <DetailRow label="Type" value={holding.jewelryType} />
+          {store ? <DetailRow label="Purchased From" value={store.name} /> : null}
           {holding.huid ? <DetailRow label="HUID / Hallmark" value={holding.huid} /> : null}
+          {holding.hallmarkingDate ? <DetailRow label="Date of Hallmarking" value={formatHoldingDate(holding.hallmarkingDate)} /> : null}
         </SectionCard>
 
         {/* Cost Breakdown */}

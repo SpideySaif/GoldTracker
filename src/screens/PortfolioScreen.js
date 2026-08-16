@@ -74,7 +74,7 @@ export default function PortfolioScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const {
-    holdings, liveRates, rateLoading, refreshRates, calcProfitLoss,
+    holdings, stores, liveRates, rateLoading, refreshRates, calcProfitLoss,
     calcOldJewelleryProfitLoss, portfolioSummary, getSoldHoldingIds,
   } = useGold();
 
@@ -82,15 +82,19 @@ export default function PortfolioScreen() {
   const [sort, setSort] = useState('Date');
   const [typeFilter, setTypeFilter] = useState('All');
   const [typeMenuVisible, setTypeMenuVisible] = useState(false);
+  const [storeFilter, setStoreFilter] = useState('All');
+  const [storeMenuVisible, setStoreMenuVisible] = useState(false);
 
   const summary = portfolioSummary();
 
   const soldHoldingIds = getSoldHoldingIds();
   const activeHoldings = holdings.filter(holding => !soldHoldingIds.has(holding.id));
+  const selectedStoreName = stores.find(store => store.id === storeFilter)?.name || 'All';
   let filtered = holdings.filter(holding => {
     const matchesType = typeFilter === 'All' || holding.jewelryType === typeFilter;
-    if (filter === 'Old jewellery') return soldHoldingIds.has(holding.id) && matchesType;
-    return !soldHoldingIds.has(holding.id) && (filter === 'All' || holding.carat === filter) && matchesType;
+    const matchesStore = storeFilter === 'All' || holding.storeId === storeFilter;
+    if (filter === 'Old jewellery') return soldHoldingIds.has(holding.id) && matchesType && matchesStore;
+    return !soldHoldingIds.has(holding.id) && (filter === 'All' || holding.carat === filter) && matchesType && matchesStore;
   });
 
   filtered = [...filtered].sort((a, b) => {
@@ -195,6 +199,10 @@ export default function PortfolioScreen() {
               <Text style={styles.typeDropdownText}>Type: {typeFilter}</Text>
               <Text style={styles.typeDropdownArrow}>▾</Text>
             </TouchableOpacity>
+            <TouchableOpacity style={styles.typeDropdown} onPress={() => setStoreMenuVisible(true)}>
+              <Text style={styles.typeDropdownText}>Store: {selectedStoreName}</Text>
+              <Text style={styles.typeDropdownArrow}>▾</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginLeft: 8 }}>
@@ -260,6 +268,41 @@ export default function PortfolioScreen() {
                     {type}
                   </Text>
                   {typeFilter === type ? <Text style={styles.typeModalSelected}>✓</Text> : null}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={storeMenuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setStoreMenuVisible(false)}
+      >
+        <Pressable style={styles.typeModalBackdrop} onPress={() => setStoreMenuVisible(false)}>
+          <Pressable style={styles.typeModalCard} onPress={() => {}}>
+            <Text style={styles.typeModalTitle}>FILTER BY STORE</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <TouchableOpacity
+                style={[styles.typeModalOption, storeFilter === 'All' && styles.typeModalOptionActive]}
+                onPress={() => { setStoreFilter('All'); setStoreMenuVisible(false); }}
+              >
+                <Text style={[styles.typeModalOptionText, storeFilter === 'All' && styles.typeModalOptionTextActive]}>All</Text>
+                {storeFilter === 'All' ? <Text style={styles.typeModalSelected}>✓</Text> : null}
+              </TouchableOpacity>
+              {stores.map(store => (
+                <TouchableOpacity
+                  key={store.id}
+                  style={[styles.typeModalOption, storeFilter === store.id && styles.typeModalOptionActive]}
+                  onPress={() => { setStoreFilter(store.id); setStoreMenuVisible(false); }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.typeModalOptionText, storeFilter === store.id && styles.typeModalOptionTextActive]}>{store.name}</Text>
+                    {store.address ? <Text style={styles.storeOptionAddress}>{store.address}</Text> : null}
+                  </View>
+                  {storeFilter === store.id ? <Text style={styles.typeModalSelected}>✓</Text> : null}
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -335,6 +378,7 @@ const styles = StyleSheet.create({
   typeModalOptionText: { color: COLORS.textSub, fontSize: 14, fontWeight: '600' },
   typeModalOptionTextActive: { color: COLORS.goldLight },
   typeModalSelected: { color: COLORS.gold, fontSize: 15, fontWeight: '800' },
+  storeOptionAddress: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
   filterRow: { flexDirection: 'row', gap: 6 },
   filterBtn: {
     borderWidth: 1, borderColor: COLORS.cardBorder,
