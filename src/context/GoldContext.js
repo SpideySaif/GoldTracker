@@ -8,19 +8,21 @@ import {
   getAttachmentExtension,
   sanitizeFileName,
 } from '../utils/attachments';
+import { createDefaultJewelryTypes } from '../utils/jewelryTypes';
 
 const GoldContext = createContext(null);
 
 const STORAGE_KEYS = {
   HOLDINGS: '@gold_holdings',
   STORES: '@gold_stores',
+  TYPES: '@gold_types',
   RATE_CACHE: '@gold_rate_cache',
   RATE_HISTORY: '@gold_rate_history',
   SETTINGS: '@gold_settings',
   BACKUP_META: '@gold_backup_meta',
 };
 
-const BACKUP_VERSION = 3;
+const BACKUP_VERSION = 4;
 const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}goldvault-attachments/`;
 
 function getLocalDayKey(value = new Date()) {
@@ -225,6 +227,7 @@ async function fetchLiveGoldRate() {
 export function GoldProvider({ children }) {
   const [holdings, setHoldings] = useState([]);
   const [stores, setStores] = useState([]);
+  const [types, setTypes] = useState(createDefaultJewelryTypes);
   const [liveRates, setLiveRates] = useState(null);
   const [rateHistory, setRateHistory] = useState([]);
   const [rateLoading, setRateLoading] = useState(false);
@@ -242,16 +245,26 @@ export function GoldProvider({ children }) {
 
   async function loadStoredData() {
     try {
-      const [holdingsRaw, storesRaw, rateRaw, historyRaw, backupMetaRaw] = await Promise.all([
+      const [holdingsRaw, storesRaw, typesRaw, rateRaw, historyRaw, backupMetaRaw] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.HOLDINGS),
         AsyncStorage.getItem(STORAGE_KEYS.STORES),
+        AsyncStorage.getItem(STORAGE_KEYS.TYPES),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_CACHE),
         AsyncStorage.getItem(STORAGE_KEYS.RATE_HISTORY),
         AsyncStorage.getItem(STORAGE_KEYS.BACKUP_META),
       ]);
 
-      if (holdingsRaw) setHoldings(JSON.parse(holdingsRaw));
+      const savedHoldings = holdingsRaw ? JSON.parse(holdingsRaw) : [];
+      if (holdingsRaw) setHoldings(savedHoldings);
       if (storesRaw) setStores(JSON.parse(storesRaw));
+      // Existing installations and older backups did not have a type master.
+      // Start them with the familiar built-in choices.
+      if (typesRaw) setTypes(JSON.parse(typesRaw));
+      else {
+        const defaultTypes = createDefaultJewelryTypes();
+        setTypes(defaultTypes);
+        await AsyncStorage.setItem(STORAGE_KEYS.TYPES, JSON.stringify(defaultTypes));
+      }
       if (rateRaw) {
         const cached = JSON.parse(rateRaw);
         setLiveRates(cached);
@@ -380,6 +393,66 @@ export function GoldProvider({ children }) {
     await saveStores(stores.filter(store => store.id !== id));
   }, [holdings, stores, saveStores]);
 
+  const saveTypes = useCallback(async (updated) => {
+    setTypes(updated);
+    await AsyncStorage.setItem(STORAGE_KEYS.TYPES, JSON.stringify(updated));
+  }, []);
+
+  const addType = useCallback(async (name) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) throw new Error('Type name is required.');
+    if (types.some(type => type.name.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error('A type with this name already exists.');
+    }
+    const newType = {
+      id: `type-${Date.now()}-${Math.round(Math.random() * 100000)}`,
+      name: trimmedName,
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await saveTypes([...types, newType]);
+    return newType;
+  }, [types, saveTypes]);
+
+  const updateType = useCallback(async (id, name) => {
+    const trimmedName = name.trim();
+    const type = types.find(item => item.id === id);
+    if (!type) throw new Error('Type not found.');
+    if (!trimmedName) throw new Error('Type name is required.');
+    if (types.some(item => item.id !== id && item.name.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error('A type with this name already exists.');
+    }
+
+    const updatedTypes = types.map(item => item.id === id
+      ? { ...item, name: trimmedName, updatedAt: new Date().toISOString() }
+      : item
+    );
+    // Holdings retain the label, not a type id. Keep their displayed type in
+    // sync when a master type is renamed.
+    const updatedHoldings = type.name === trimmedName
+      ? holdings
+      : holdings.map(holding => holding.jewelryType === type.name
+        ? { ...holding, jewelryType: trimmedName }
+        : holding
+      );
+    setTypes(updatedTypes);
+    setHoldings(updatedHoldings);
+    await AsyncStorage.multiSet([
+      [STORAGE_KEYS.TYPES, JSON.stringify(updatedTypes)],
+      [STORAGE_KEYS.HOLDINGS, JSON.stringify(updatedHoldings)],
+    ]);
+  }, [types, holdings]);
+
+  const deleteType = useCallback(async (id) => {
+    const type = types.find(item => item.id === id);
+    if (!type) return;
+    if (holdings.some(holding => holding.jewelryType === type.name)) {
+      throw new Error('This type is used by one or more holdings. Edit it instead, or update those holdings first.');
+    }
+    await saveTypes(types.filter(item => item.id !== id));
+  }, [types, holdings, saveTypes]);
+
   const buildBackupPayloadAsync = useCallback(async () => {
     const serializedHoldings = await Promise.all(
       holdings.map(async holding => ({
@@ -399,10 +472,11 @@ export function GoldProvider({ children }) {
       app: 'GoldVault',
       holdings: serializedHoldings,
       stores: stores.map(store => ({ ...store })),
+      types: types.map(type => ({ ...type })),
       liveRates,
       rateHistory,
     };
-  }, [holdings, stores, liveRates, rateHistory]);
+  }, [holdings, stores, types, liveRates, rateHistory]);
 
   const restoreBackupPayloadAsync = useCallback(async (parsed, options = {}) => {
     if (!parsed || !Array.isArray(parsed.holdings)) {
@@ -444,6 +518,8 @@ export function GoldProvider({ children }) {
 
     // Backups created before the store master existed do not have this field.
     const restoredStores = Array.isArray(parsed.stores) ? parsed.stores : [];
+    // Backups from before version 4 get the original default type master.
+    const restoredTypes = Array.isArray(parsed.types) ? parsed.types : createDefaultJewelryTypes();
     const restoredRates = parsed.liveRates && typeof parsed.liveRates === 'object'
       ? parsed.liveRates
       : null;
@@ -454,6 +530,7 @@ export function GoldProvider({ children }) {
     // backup are cleared rather than retaining data from this device.
     setHoldings(restoredHoldings);
     setStores(restoredStores);
+    setTypes(restoredTypes);
     setLiveRates(restoredRates);
     setLastFetched(restoredRates?.timestamp ? new Date(restoredRates.timestamp) : null);
     setRateHistory(restoredRateHistory);
@@ -461,6 +538,7 @@ export function GoldProvider({ children }) {
     await AsyncStorage.multiSet([
       [STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings)],
       [STORAGE_KEYS.STORES, JSON.stringify(restoredStores)],
+      [STORAGE_KEYS.TYPES, JSON.stringify(restoredTypes)],
       ...(restoredRates ? [[STORAGE_KEYS.RATE_CACHE, JSON.stringify(restoredRates)]] : []),
       ...(Array.isArray(parsed.rateHistory) ? [[STORAGE_KEYS.RATE_HISTORY, JSON.stringify(restoredRateHistory)]] : []),
     ]);
@@ -484,6 +562,7 @@ export function GoldProvider({ children }) {
     return {
       holdingsCount: restoredHoldings.length,
       storesCount: restoredStores.length,
+      typesCount: restoredTypes.length,
     };
   }, [backupMeta]);
 
@@ -521,6 +600,7 @@ export function GoldProvider({ children }) {
       return {
         holdingsCount: payload.holdings.length,
         storesCount: payload.stores.length,
+        typesCount: payload.types.length,
         backupUri,
       };
     } finally {
@@ -552,6 +632,7 @@ export function GoldProvider({ children }) {
       return {
         holdingsCount: payload.holdings.length,
         storesCount: payload.stores.length,
+        typesCount: payload.types.length,
         backupUri: backupFile.uri,
         fileName: finalName,
       };
@@ -580,6 +661,7 @@ export function GoldProvider({ children }) {
       return {
         holdingsCount: payload.holdings.length,
         storesCount: payload.stores.length,
+        typesCount: payload.types.length,
         backupUri: targetFile.uri,
         fileName: targetFile.name,
       };
@@ -770,6 +852,7 @@ export function GoldProvider({ children }) {
     <GoldContext.Provider value={{
       holdings,
       stores,
+      types,
       liveRates,
       rateHistory,
       rateLoading,
@@ -783,6 +866,9 @@ export function GoldProvider({ children }) {
       addStore,
       updateStore,
       deleteStore,
+      addType,
+      updateType,
+      deleteType,
       refreshRates,
       setManualRates,
       exportBackupAsync,

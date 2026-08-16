@@ -15,7 +15,6 @@ import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachment } from '../utils/attachments';
 
 const CARATS = ['24K', '22K', '18K', '14K'];
-const JEWELRY_TYPES = ['Necklace', 'Chain', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 const GST_RATE = 3; // India gold GST
 
 function OptionPicker({ label, options, value, onChange }) {
@@ -218,7 +217,7 @@ export default function AddHoldingScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { holdingId } = route.params || {};
-  const { addHolding, updateHolding, holdings, stores, liveRates, getRateForCarat, getSoldHoldingIds } = useGold();
+  const { addHolding, updateHolding, holdings, stores, types, liveRates, getRateForCarat, getSoldHoldingIds } = useGold();
 
   const today = formatHoldingDate(new Date());
 
@@ -568,7 +567,7 @@ export default function AddHoldingScreen() {
         <OptionPicker label="CARAT / PURITY" options={CARATS} value={form.carat} onChange={v => set('carat', v)} />
 
         {/* Jewelry Type */}
-        <OptionPicker label="TYPE" options={JEWELRY_TYPES} value={form.jewelryType} onChange={v => set('jewelryType', v)} />
+        <OptionPicker label="TYPE" options={types.map(type => type.name)} value={form.jewelryType} onChange={v => set('jewelryType', v)} />
 
         {/* Weight */}
         <InputField

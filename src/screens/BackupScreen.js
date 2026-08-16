@@ -28,7 +28,7 @@ function formatSyncTime(value) {
 export default function BackupScreen() {
   const insets = useSafeAreaInsets();
   const {
-    holdings,
+    holdings, stores, types,
     backupLoading,
     backupMeta,
     exportBackupAsync,
@@ -49,7 +49,7 @@ export default function BackupScreen() {
       const result = await exportBackupAsync();
       Alert.alert(
         'Backup ready',
-        `${result.holdingsCount} holdings and ${result.storesCount} stores prepared. Choose Google Drive in the share sheet to save the backup file.`
+        `${result.holdingsCount} holdings, ${result.storesCount} stores, and ${result.typesCount} types prepared. Choose Google Drive in the share sheet to save the backup file.`
       );
     } catch (error) {
       Alert.alert('Backup failed', error.message || 'Could not create backup file.');
@@ -67,7 +67,7 @@ export default function BackupScreen() {
       setCustomFileName('');
       Alert.alert(
         'Backup saved',
-        `${result.holdingsCount} holdings and ${result.storesCount} stores exported to ${result.fileName}.`
+        `${result.holdingsCount} holdings, ${result.storesCount} stores, and ${result.typesCount} types exported to ${result.fileName}.`
       );
     } catch (error) {
       Alert.alert('Save failed', error.message || 'Could not save the backup to the selected folder.');
@@ -94,7 +94,7 @@ export default function BackupScreen() {
             onPress: async () => {
               try {
                 const result = await importBackupAsync(picked.assets[0].uri);
-                Alert.alert('Restore complete', `${result.holdingsCount} holdings and ${result.storesCount} stores restored from backup.`);
+                Alert.alert('Restore complete', `${result.holdingsCount} holdings, ${result.storesCount} stores, and ${result.typesCount} types restored from backup.`);
               } catch (error) {
                 Alert.alert('Restore failed', error.message || 'Could not restore backup file.');
               }
@@ -126,7 +126,7 @@ export default function BackupScreen() {
                 const result = await exportBackupToFileAsync(fileUri);
                 Alert.alert(
                   'Backup saved',
-                  `${result.holdingsCount} holdings and ${result.storesCount} stores exported into ${result.fileName}.`
+                  `${result.holdingsCount} holdings, ${result.storesCount} stores, and ${result.typesCount} types exported into ${result.fileName}.`
                 );
               } catch (error) {
                 Alert.alert('Save failed', error.message || 'Could not overwrite the selected file.');
@@ -164,12 +164,14 @@ export default function BackupScreen() {
         <Text style={styles.statusMeta}>Last backup: {formatSyncTime(backupMeta?.lastBackupAt)}</Text>
         <Text style={styles.statusMeta}>Last restore: {formatSyncTime(backupMeta?.lastRestoreAt)}</Text>
         <Text style={styles.statusMeta}>Holdings in this device: {holdings.length}</Text>
+        <Text style={styles.statusMeta}>Stores in this device: {stores.length}</Text>
+        <Text style={styles.statusMeta}>Types in this device: {types.length}</Text>
       </View>
 
       <View style={styles.actionsCard}>
         <Text style={styles.cardLabel}>EXPORT FILE</Text>
         <Text style={styles.cardText}>
-          Create a full backup file by choosing a folder plus filename, or pick an existing `.json` backup file and overwrite it directly. Backups include photos, old-jewellery exchanges, sale details, and manual rates.
+          Create a full backup file by choosing a folder plus filename, or pick an existing `.json` backup file and overwrite it directly. Backups include stores, types, photos, old-jewellery exchanges, sale details, and manual rates.
         </Text>
         <TouchableOpacity
           style={styles.primaryBtn}

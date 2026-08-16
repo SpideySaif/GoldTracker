@@ -12,7 +12,6 @@ import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 
 const FILTERS = ['All', '24K', '22K', '18K', 'Old jewellery'];
 const SORT_OPTIONS = ['Date', 'Value', 'P&L%', 'Grams'];
-const TYPE_FILTERS = ['All', 'Necklace', 'Chain', 'Ring', 'Earrings', 'Bracelet', 'Bangle', 'Anklet', 'Pendant', 'Coin', 'Bar', 'Other'];
 
 function HoldingCard({ holding, onPress, calcProfitLoss, soldProfitLoss }) {
   const pl = soldProfitLoss || calcProfitLoss(holding);
@@ -74,7 +73,7 @@ export default function PortfolioScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const {
-    holdings, stores, liveRates, rateLoading, refreshRates, calcProfitLoss,
+    holdings, stores, types, liveRates, rateLoading, refreshRates, calcProfitLoss,
     calcOldJewelleryProfitLoss, portfolioSummary, getSoldHoldingIds,
   } = useGold();
 
@@ -255,7 +254,7 @@ export default function PortfolioScreen() {
           <Pressable style={styles.typeModalCard} onPress={() => {}}>
             <Text style={styles.typeModalTitle}>FILTER BY TYPE</Text>
             <ScrollView showsVerticalScrollIndicator={false}>
-              {TYPE_FILTERS.map(type => (
+              {['All', ...types.map(type => type.name)].map(type => (
                 <TouchableOpacity
                   key={type}
                   style={[styles.typeModalOption, typeFilter === type && styles.typeModalOptionActive]}

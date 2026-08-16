@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
@@ -15,10 +15,13 @@ import LiveRatesScreen from './src/screens/LiveRatesScreen';
 import InflationScreen from './src/screens/InflationScreen';
 import BackupScreen from './src/screens/BackupScreen';
 import StoreMasterScreen from './src/screens/StoreMasterScreen';
+import TypeMasterScreen from './src/screens/TypeMasterScreen';
+import { AppMenuProvider } from './src/components/AppMenu';
 import { COLORS } from './src/utils/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const navigationRef = createNavigationContainerRef();
 
 function TabIcon({ name, focused }) {
   const icons = {
@@ -123,24 +126,30 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <GoldProvider>
-        <NavigationContainer>
-          <StatusBar style="light" />
-          <Stack.Navigator screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="MainTabs" component={MainTabs} />
-            <Stack.Screen
-              name="AddHolding"
-              component={AddHoldingScreen}
-              options={{ presentation: 'modal' }}
-            />
-            <Stack.Screen
-              name="HoldingDetail"
-              component={HoldingDetailScreen}
-            />
-            <Stack.Screen
-              name="StoreMaster"
-              component={StoreMasterScreen}
-            />
-          </Stack.Navigator>
+        <NavigationContainer ref={navigationRef}>
+          <AppMenuProvider navigationRef={navigationRef}>
+            <StatusBar style="light" />
+            <Stack.Navigator screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="MainTabs" component={MainTabs} />
+              <Stack.Screen
+                name="AddHolding"
+                component={AddHoldingScreen}
+                options={{ presentation: 'modal' }}
+              />
+              <Stack.Screen
+                name="HoldingDetail"
+                component={HoldingDetailScreen}
+              />
+              <Stack.Screen
+                name="StoreMaster"
+                component={StoreMasterScreen}
+              />
+              <Stack.Screen
+                name="TypeMaster"
+                component={TypeMasterScreen}
+              />
+            </Stack.Navigator>
+          </AppMenuProvider>
         </NavigationContainer>
       </GoldProvider>
     </SafeAreaProvider>
