@@ -169,7 +169,7 @@ export default function BackupScreen() {
       <View style={styles.actionsCard}>
         <Text style={styles.cardLabel}>EXPORT FILE</Text>
         <Text style={styles.cardText}>
-          Create a full backup file by choosing a folder plus filename, or pick an existing `.json` backup file and overwrite it directly.
+          Create a full backup file by choosing a folder plus filename, or pick an existing `.json` backup file and overwrite it directly. Backups include photos, old-jewellery exchanges, sale details, and manual rates.
         </Text>
         <TouchableOpacity
           style={styles.primaryBtn}

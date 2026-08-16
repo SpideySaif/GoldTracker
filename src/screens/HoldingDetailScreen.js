@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity, Image, Modal, Pressable,
-  StyleSheet, Alert, Linking,
+  View, Text, ScrollView, TouchableOpacity, Image, Modal,
+  StyleSheet, Alert, Linking, NativeModules,
 } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -90,7 +90,10 @@ export default function HoldingDetailScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { holdingId } = route.params;
-  const { holdings, deleteHolding, calcProfitLoss, calcInflationBeat, liveRates, getRateForCarat } = useGold();
+  const {
+    holdings, deleteHolding, calcProfitLoss, calcOldJewelleryProfitLoss,
+    calcInflationBeat, liveRates, getRateForCarat,
+  } = useGold();
 
   const holding = holdings.find(h => h.id === holdingId);
   if (!holding) {
@@ -102,10 +105,13 @@ export default function HoldingDetailScreen() {
   }
 
   const pl = calcProfitLoss(holding);
+  const oldJewelleryPL = calcOldJewelleryProfitLoss(holding);
+  const displayPL = oldJewelleryPL || pl;
   const inflation = calcInflationBeat(holding);
   const currentRate = getRateForCarat(holding.carat);
-  const isProfit = pl && pl.profitOnTotal >= 0;
-  const [previewUri, setPreviewUri] = useState(null);
+  const isProfit = displayPL && displayPL.profitOnTotal >= 0;
+  const [previewAttachment, setPreviewAttachment] = useState(null);
+  const previewUri = previewAttachment ? getAttachmentPreviewUri(previewAttachment) : null;
   const [previewScale, setPreviewScale] = useState(PREVIEW_MIN_SCALE);
   const [previewRotation, setPreviewRotation] = useState(0);
   const pinchStartDistanceRef = useRef(null);
@@ -121,15 +127,15 @@ export default function HoldingDetailScreen() {
   const closePreview = () => {
     pinchStartDistanceRef.current = null;
     pinchStartScaleRef.current = PREVIEW_MIN_SCALE;
-    setPreviewUri(null);
+    setPreviewAttachment(null);
     resetPreviewTransform();
   };
 
-  const openPreview = (uri) => {
+  const openPreview = (attachment) => {
     pinchStartDistanceRef.current = null;
     pinchStartScaleRef.current = PREVIEW_MIN_SCALE;
     resetPreviewTransform();
-    setPreviewUri(uri);
+    setPreviewAttachment(attachment);
   };
 
   const getTouchDistance = (touches) => {
@@ -171,6 +177,26 @@ export default function HoldingDetailScreen() {
 
   const handleRotate = (delta) => {
     setPreviewRotation(currentRotation => currentRotation + delta);
+  };
+
+  const handleSaveRotatedImage = async () => {
+    if (!previewAttachment) return;
+    try {
+      const sourceUri = await materializeAttachmentFileAsync(previewAttachment);
+      if (!NativeModules.RotatedImageSaver?.saveRotatedImage) {
+        throw new Error('Please rebuild the Android app to enable rotated-image saving.');
+      }
+      const rotatedUri = await NativeModules.RotatedImageSaver.saveRotatedImage(sourceUri, previewRotation);
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error('Saving and sharing is not available on this device.');
+      }
+      await Sharing.shareAsync(rotatedUri, {
+        mimeType: 'image/jpeg',
+        dialogTitle: 'Save rotated image',
+      });
+    } catch (error) {
+      Alert.alert('Save failed', error.message || 'Could not save the rotated image.');
+    }
   };
 
   const handleDelete = () => {
@@ -225,9 +251,11 @@ export default function HoldingDetailScreen() {
           <Text style={styles.backBtnText}>← BACK</Text>
         </TouchableOpacity>
         <View style={styles.topBarActions}>
-          <TouchableOpacity onPress={() => navigation.navigate('AddHolding', { holdingId })} style={styles.editBtn}>
-            <Text style={styles.editBtnText}>EDIT</Text>
-          </TouchableOpacity>
+          {!oldJewelleryPL ? (
+            <TouchableOpacity onPress={() => navigation.navigate('AddHolding', { holdingId })} style={styles.editBtn}>
+              <Text style={styles.editBtnText}>EDIT</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity onPress={handleDelete} style={styles.deleteBtn}>
             <Text style={styles.deleteBtnText}>DELETE</Text>
           </TouchableOpacity>
@@ -244,20 +272,20 @@ export default function HoldingDetailScreen() {
           <Text style={styles.heroMeta}>
             {holding.carat} · {formatGrams(holding.grams)} · {holding.jewelryType}
           </Text>
-          {pl && (
+          {displayPL && (
             <View style={[styles.heroPL, { backgroundColor: isProfit ? COLORS.successBg : COLORS.dangerBg }]}>
               <Text style={[styles.heroPLValue, { color: isProfit ? COLORS.success : COLORS.danger }]}>
-                {isProfit ? '▲ PROFIT' : '▼ LOSS'} {formatINR(Math.abs(pl.profitOnTotal))}
+                {isProfit ? '▲ PROFIT' : '▼ LOSS'} {formatINR(Math.abs(displayPL.profitOnTotal))}
               </Text>
               <Text style={[styles.heroPLPct, { color: isProfit ? COLORS.success : COLORS.danger }]}>
-                ({formatPercent(Math.abs(pl.profitPctOnTotal))} on total investment)
+                ({formatPercent(Math.abs(displayPL.profitPctOnTotal))} on total investment)
               </Text>
             </View>
           )}
         </View>
 
         {/* Current Value */}
-        {pl && (
+        {!oldJewelleryPL && pl && (
           <SectionCard title="CURRENT VALUE" accentColor={COLORS.gold}>
             <DetailRow label="Current Rate" value={currentRate ? `${formatINR(currentRate)}/g` : '—'} />
             <DetailRow label="Current Value" value={formatINR(pl.currentValue)} valueColor={COLORS.goldLight} bold />
@@ -311,7 +339,7 @@ export default function HoldingDetailScreen() {
                   <TouchableOpacity
                     key={attachment.id}
                     style={styles.photoCard}
-                    onPress={() => openPreview(getAttachmentPreviewUri(attachment))}
+                    onPress={() => openPreview(attachment)}
                   >
                     <Image source={{ uri: getAttachmentPreviewUri(attachment) }} style={styles.photoThumb} />
                     <Text style={styles.photoName} numberOfLines={1}>{attachment.name}</Text>
@@ -344,14 +372,56 @@ export default function HoldingDetailScreen() {
           </SectionCard>
         ) : null}
 
+        {oldJewelleryPL ? (
+          <SectionCard title="OLD JEWELLERY SALE" accentColor={oldJewelleryPL.profitOnTotal >= 0 ? COLORS.success : COLORS.danger}>
+            <DetailRow label="Sold / exchanged on" value={formatHoldingDate(oldJewelleryPL.sale.soldDate)} />
+            <DetailRow label="Method" value={oldJewelleryPL.sale.saleMethod === 'melted' ? `Melted (${formatGrams(oldJewelleryPL.sale.meltedGrams)})` : 'Sold as is'} />
+            <DetailRow label="Sale rate" value={`${formatINR(oldJewelleryPL.sale.soldAtRate)}/g`} />
+            <DetailRow label="Sale total" value={formatINR(oldJewelleryPL.saleTotal)} valueColor={COLORS.goldLight} bold />
+            <DetailRow label="Realised P&L" value={`${oldJewelleryPL.profitOnTotal >= 0 ? '+' : ''}${formatINR(oldJewelleryPL.profitOnTotal)} (${formatPercent(oldJewelleryPL.profitPctOnTotal)})`} valueColor={oldJewelleryPL.profitOnTotal >= 0 ? COLORS.success : COLORS.danger} />
+            <DetailRow label="Exchanged for" value={oldJewelleryPL.sale.exchangedForName} />
+          </SectionCard>
+        ) : null}
+
+        {holding.oldJewelleryExchanges?.length ? (
+          <SectionCard title="OLD JEWELLERY EXCHANGED" accentColor={COLORS.gold}>
+            {holding.oldJewelleryExchanges.map(exchange => {
+              const oldHolding = holdings.find(item => item.id === exchange.holdingId);
+              const exchangePL = oldHolding ? calcOldJewelleryProfitLoss(oldHolding) : null;
+              const weight = exchange.saleMethod === 'melted' ? exchange.meltedGrams : oldHolding?.grams;
+              return (
+                <TouchableOpacity
+                  key={exchange.id}
+                  style={styles.exchangeDetail}
+                  onPress={() => oldHolding && navigation.navigate('HoldingDetail', { holdingId: oldHolding.id })}
+                  disabled={!oldHolding}
+                  activeOpacity={oldHolding ? 0.75 : 1}
+                >
+                  <Text style={styles.exchangeDetailName}>{oldHolding?.name || exchange.sourceName || 'Old jewellery'}</Text>
+                  <DetailRow label="Sold on" value={formatHoldingDate(exchange.soldDate)} />
+                  <DetailRow label="Method" value={exchange.saleMethod === 'melted' ? `Melted · ${formatGrams(weight)}` : 'Sold as is'} />
+                  <DetailRow label="Sale price" value={`${formatINR(exchange.soldAtRate)}/g`} />
+                  <DetailRow label="Total received" value={formatINR(exchange.totalReceived)} valueColor={COLORS.goldLight} />
+                  {exchangePL ? (
+                    <DetailRow label="Realised P&L" value={`${exchangePL.profitOnTotal >= 0 ? '+' : ''}${formatINR(exchangePL.profitOnTotal)} (${formatPercent(exchangePL.profitPctOnTotal)})`} valueColor={exchangePL.profitOnTotal >= 0 ? COLORS.success : COLORS.danger} />
+                  ) : null}
+                  {oldHolding ? <Text style={styles.exchangeDetailLink}>VIEW OLD JEWELLERY DETAILS →</Text> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </SectionCard>
+        ) : null}
+
         {/* Inflation Analysis */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>INFLATION ANALYSIS</Text>
-          <InflationBadge result={inflation} />
-          <Text style={styles.inflationNote}>
-            Based on India CPI inflation data (RBI). Gold return is calculated on total purchase cost including making charges and GST.
-          </Text>
-        </View>
+        {!oldJewelleryPL ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>INFLATION ANALYSIS</Text>
+            <InflationBadge result={inflation} />
+            <Text style={styles.inflationNote}>
+              Based on India CPI inflation data (RBI). Gold return is calculated on total purchase cost including making charges and GST.
+            </Text>
+          </View>
+        ) : null}
 
         {/* Notes */}
         {holding.notes ? (
@@ -369,32 +439,33 @@ export default function HoldingDetailScreen() {
         onRequestClose={closePreview}
       >
         <View style={styles.previewBackdrop}>
-          <Pressable
-            style={styles.previewCard}
-            onPress={() => {}}
-            onTouchStart={handlePreviewTouchStart}
-            onTouchMove={handlePreviewTouchMove}
-            onTouchEnd={handlePreviewTouchEnd}
-            onTouchCancel={handlePreviewTouchEnd}
-          >
-            <TouchableOpacity style={styles.previewCloseBtn} onPress={closePreview}>
+          <View style={styles.previewCard}>
+            <TouchableOpacity style={styles.previewCloseBtn} onPress={closePreview} activeOpacity={0.7}>
               <Text style={styles.previewCloseBtnText}>CLOSE</Text>
             </TouchableOpacity>
-            {previewUri ? (
-              <Image
-                source={{ uri: previewUri }}
-                style={[
-                  styles.previewImage,
-                  {
-                    transform: [
-                      { scale: previewScale },
-                      { rotate: `${previewRotation}deg` },
-                    ],
-                  },
-                ]}
-                resizeMode="contain"
-              />
-            ) : null}
+            <View
+              style={styles.previewGestureArea}
+              onTouchStart={handlePreviewTouchStart}
+              onTouchMove={handlePreviewTouchMove}
+              onTouchEnd={handlePreviewTouchEnd}
+              onTouchCancel={handlePreviewTouchEnd}
+            >
+              {previewUri ? (
+                <Image
+                  source={{ uri: previewUri }}
+                  style={[
+                    styles.previewImage,
+                    {
+                      transform: [
+                        { scale: previewScale },
+                        { rotate: `${previewRotation}deg` },
+                      ],
+                    },
+                  ]}
+                  resizeMode="contain"
+                />
+              ) : null}
+            </View>
             <View style={styles.previewToolbar}>
               <TouchableOpacity style={styles.previewActionBtn} onPress={() => handleRotate(-90)}>
                 <Text style={styles.previewActionText}>ROTATE -90</Text>
@@ -405,11 +476,14 @@ export default function HoldingDetailScreen() {
               <TouchableOpacity style={styles.previewActionBtn} onPress={() => handleRotate(90)}>
                 <Text style={styles.previewActionText}>ROTATE +90</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={styles.previewActionBtn} onPress={handleSaveRotatedImage}>
+                <Text style={styles.previewActionText}>SAVE IMAGE</Text>
+              </TouchableOpacity>
             </View>
             <Text style={styles.previewHint}>
               Pinch to zoom | {previewScale.toFixed(2)}x
             </Text>
-          </Pressable>
+          </View>
         </View>
       </Modal>
     </View>
@@ -509,9 +583,7 @@ const styles = StyleSheet.create({
     flex: 1, backgroundColor: 'rgba(0,0,0,0.92)',
     alignItems: 'center', justifyContent: 'center', padding: 20,
   },
-  previewCard: {
-    width: '100%', alignItems: 'center',
-  },
+  previewCard: { width: '100%', height: '100%', alignItems: 'center' },
   previewCloseBtn: {
     alignSelf: 'flex-end',
     borderWidth: 1, borderColor: COLORS.gold,
@@ -523,8 +595,9 @@ const styles = StyleSheet.create({
     color: COLORS.goldLight, fontSize: 11, fontWeight: '700', letterSpacing: 0.5,
   },
   previewImage: {
-    width: '100%', height: '72%', borderRadius: 16,
+    width: '100%', height: '100%', borderRadius: 16,
   },
+  previewGestureArea: { width: '100%', height: '65%', alignItems: 'center', justifyContent: 'center' },
   previewToolbar: {
     flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
     gap: 8, marginTop: 20,
@@ -541,6 +614,11 @@ const styles = StyleSheet.create({
     color: COLORS.goldLight, fontSize: 12, fontWeight: '700',
     letterSpacing: 1, marginTop: 18,
   },
+  exchangeDetail: {
+    borderTopWidth: 1, borderTopColor: COLORS.divider, paddingTop: 10, marginTop: 10,
+  },
+  exchangeDetailName: { color: COLORS.text, fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  exchangeDetailLink: { color: COLORS.gold, fontSize: 11, fontWeight: '700', letterSpacing: 0.4, marginTop: 10 },
 
   inflationBadge: {
     borderRadius: 12, padding: 16, marginBottom: 10,

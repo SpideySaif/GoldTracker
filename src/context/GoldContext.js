@@ -19,7 +19,7 @@ const STORAGE_KEYS = {
   BACKUP_META: '@gold_backup_meta',
 };
 
-const BACKUP_VERSION = 1;
+const BACKUP_VERSION = 2;
 const ATTACHMENTS_DIR = `${FileSystem.documentDirectory}goldvault-attachments/`;
 
 function getLocalDayKey(value = new Date()) {
@@ -109,6 +109,36 @@ async function restoreAttachmentFromBackup(attachment, holdingId, index) {
     size: attachment.size || null,
     base64: attachment.base64,
   };
+}
+
+function normalizeOldJewelleryExchanges(exchanges, holdingId, backupHoldingsById) {
+  if (!Array.isArray(exchanges)) return [];
+
+  return exchanges.map((exchange, index) => {
+    const sourceHolding = backupHoldingsById.get(exchange.holdingId);
+    const saleMethod = exchange.saleMethod === 'melted' ? 'melted' : 'asIs';
+    const meltedGrams = saleMethod === 'melted' && Number.isFinite(Number(exchange.meltedGrams))
+      ? Number(exchange.meltedGrams)
+      : null;
+    const soldAtRate = Number(exchange.soldAtRate);
+    const saleWeight = saleMethod === 'melted' ? meltedGrams : Number(sourceHolding?.grams);
+    const savedTotal = Number(exchange.totalReceived);
+
+    return {
+      ...exchange,
+      id: exchange.id || `exchange-${holdingId}-${index}`,
+      holdingId: exchange.holdingId || null,
+      sourceName: exchange.sourceName || sourceHolding?.name || 'Old jewellery',
+      saleMethod,
+      meltedGrams,
+      soldAtRate: Number.isFinite(soldAtRate) ? soldAtRate : 0,
+      totalReceived: Number.isFinite(savedTotal)
+        ? savedTotal
+        : Number.isFinite(saleWeight) && Number.isFinite(soldAtRate)
+          ? Math.round(saleWeight * soldAtRate)
+          : 0,
+    };
+  });
 }
 
 // Fetch gold price from multiple free APIs (INR/gram for 22K and 24K)
@@ -255,7 +285,7 @@ export function GoldProvider({ children }) {
       const today = getLocalDayKey(fetchedAt);
       setRateHistory(prev => {
         const updated = prev.filter(h => h.date !== today);
-        const newHistory = [...updated, { date: today, rate24K: rates.rate24K, rate22K: rates.rate22K }]
+        const newHistory = [...updated, { date: today, rate24K: rates.rate24K, rate22K: rates.rate22K, rate18K: rates.rate18K }]
           .slice(-90); // keep 90 days
         AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(newHistory));
         return newHistory;
@@ -267,6 +297,41 @@ export function GoldProvider({ children }) {
     }
   }, [lastFetched, rateLoading]);
 
+  const setManualRates = useCallback(async ({ rate24K, rate22K, rate18K }) => {
+    const numericRates = {
+      rate24K: Number(rate24K),
+      rate22K: Number(rate22K),
+      rate18K: Number(rate18K),
+    };
+    if (Object.values(numericRates).some(rate => !Number.isFinite(rate) || rate <= 0)) {
+      throw new Error('Enter a valid positive rate for 24K, 22K, and 18K.');
+    }
+
+    const timestamp = new Date().toISOString();
+    const rates = {
+      ...numericRates,
+      usdPerOz: null,
+      usdToInr: null,
+      timestamp,
+      source: 'Manual entry',
+      markupPercentage: null,
+    };
+    setLiveRates(rates);
+    setLastFetched(new Date(timestamp));
+    setRateError(null);
+    await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(rates));
+
+    const today = getLocalDayKey(new Date(timestamp));
+    setRateHistory(prev => {
+      const newHistory = [
+        ...prev.filter(entry => entry.date !== today),
+        { date: today, ...numericRates },
+      ].slice(-90);
+      AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(newHistory));
+      return newHistory;
+    });
+  }, []);
+
   // Save holdings whenever they change
   const saveHoldings = useCallback(async (updated) => {
     setHoldings(updated);
@@ -277,6 +342,9 @@ export function GoldProvider({ children }) {
     const serializedHoldings = await Promise.all(
       holdings.map(async holding => ({
         ...holding,
+        // Explicitly retain linked old-jewellery sale records as well as the
+        // holding itself. Attachments still need special handling for files.
+        oldJewelleryExchanges: (holding.oldJewelleryExchanges || []).map(exchange => ({ ...exchange })),
         attachments: await Promise.all(
           (holding.attachments || []).map(serializeAttachmentForBackup)
         ),
@@ -298,6 +366,10 @@ export function GoldProvider({ children }) {
       throw new Error('Invalid backup file');
     }
 
+    const backupHoldingsById = new Map(
+      parsed.holdings.filter(holding => holding?.id).map(holding => [holding.id, holding])
+    );
+
     const restoredHoldings = await Promise.all(
       parsed.holdings.map(async holding => {
         const restoredAttachments = await Promise.all(
@@ -312,6 +384,11 @@ export function GoldProvider({ children }) {
 
         return {
           ...holding,
+          oldJewelleryExchanges: normalizeOldJewelleryExchanges(
+            holding.oldJewelleryExchanges,
+            holding.id || `holding-${Date.now()}`,
+            backupHoldingsById
+          ),
           attachments: restoredAttachments,
         };
       })
@@ -478,6 +555,44 @@ export function GoldProvider({ children }) {
     await saveHoldings(updated);
   }, [holdings, saveHoldings]);
 
+  // A holding becomes "old jewellery" when it is included in the exchange
+  // details of a newer holding. Keeping the relationship on the new holding
+  // makes removing or editing an exchange automatically restore the old item.
+  const getSoldHoldingIds = useCallback(() => {
+    return new Set(
+      holdings.flatMap(holding =>
+        (holding.oldJewelleryExchanges || [])
+          .map(exchange => exchange.holdingId)
+          .filter(Boolean)
+      )
+    );
+  }, [holdings]);
+
+  const getOldJewellerySaleForHolding = useCallback((holdingId) => {
+    for (const holding of holdings) {
+      const exchange = (holding.oldJewelleryExchanges || [])
+        .find(item => item.holdingId === holdingId);
+      if (exchange) return { ...exchange, exchangedForHoldingId: holding.id, exchangedForName: holding.name };
+    }
+    return null;
+  }, [holdings]);
+
+  const calcOldJewelleryProfitLoss = useCallback((holding) => {
+    const sale = getOldJewellerySaleForHolding(holding?.id);
+    if (!sale || !holding) return null;
+
+    const saleTotal = Number(sale.totalReceived) || 0;
+    const totalCost = Number(holding.totalCostWithAll) || 0;
+    const profitOnTotal = saleTotal - totalCost;
+    return {
+      sale,
+      saleTotal,
+      totalCost,
+      profitOnTotal,
+      profitPctOnTotal: totalCost > 0 ? (profitOnTotal / totalCost) * 100 : 0,
+    };
+  }, [getOldJewellerySaleForHolding]);
+
   // Get current rate for a given carat (already includes markup)
   const getRateForCarat = useCallback((carat) => {
     if (!liveRates) return null;
@@ -563,7 +678,8 @@ export function GoldProvider({ children }) {
     let totalCurrentValue = 0;
     let totalGrams = 0;
 
-    holdings.forEach(h => {
+    const soldHoldingIds = getSoldHoldingIds();
+    holdings.filter(h => !soldHoldingIds.has(h.id)).forEach(h => {
       const pl = calcProfitLoss(h);
       if (pl) {
         totalInvested += pl.totalCost;
@@ -582,7 +698,7 @@ export function GoldProvider({ children }) {
       totalProfit,
       totalProfitPct,
     };
-  }, [holdings, liveRates, calcProfitLoss]);
+  }, [holdings, liveRates, calcProfitLoss, getSoldHoldingIds]);
 
   return (
     <GoldContext.Provider value={{
@@ -598,14 +714,18 @@ export function GoldProvider({ children }) {
       updateHolding,
       deleteHolding,
       refreshRates,
+      setManualRates,
       exportBackupAsync,
       exportBackupToDirectoryAsync,
       exportBackupToFileAsync,
       importBackupAsync,
       getRateForCarat,
       calcProfitLoss,
+      calcOldJewelleryProfitLoss,
       calcInflationBeat,
       portfolioSummary,
+      getSoldHoldingIds,
+      getOldJewellerySaleForHolding,
       INDIA_INFLATION_DATA,
     }}>
       {children}

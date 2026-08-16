@@ -10,12 +10,13 @@ import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent, formatGrams } from '../utils/formatters';
 import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 
-const FILTERS = ['All', '24K', '22K', '18K'];
+const FILTERS = ['All', '24K', '22K', '18K', 'Old jewellery'];
 const SORT_OPTIONS = ['Date', 'Value', 'P&L%', 'Grams'];
 
-function HoldingCard({ holding, onPress, calcProfitLoss }) {
-  const pl = calcProfitLoss(holding);
+function HoldingCard({ holding, onPress, calcProfitLoss, soldProfitLoss }) {
+  const pl = soldProfitLoss || calcProfitLoss(holding);
   const isProfit = pl && pl.profitOnTotal >= 0;
+  const isOldJewellery = !!soldProfitLoss;
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.75}>
@@ -46,9 +47,9 @@ function HoldingCard({ holding, onPress, calcProfitLoss }) {
           <Text style={styles.cardMetricValue}>{formatINR(holding.totalCostWithAll)}</Text>
         </View>
         <View style={styles.cardMetric}>
-          <Text style={styles.cardMetricLabel}>Current</Text>
+          <Text style={styles.cardMetricLabel}>{isOldJewellery ? 'Sale total' : 'Current'}</Text>
           <Text style={[styles.cardMetricValue, { color: COLORS.goldLight }]}>
-            {pl ? formatINR(pl.currentValue) : '—'}
+            {pl ? formatINR(isOldJewellery ? pl.saleTotal : pl.currentValue) : '—'}
           </Text>
         </View>
         <View style={styles.cardMetric}>
@@ -59,7 +60,11 @@ function HoldingCard({ holding, onPress, calcProfitLoss }) {
         </View>
       </View>
 
-      <Text style={styles.cardDate}>Purchased {formatHoldingDate(holding.purchaseDate)}</Text>
+      <Text style={styles.cardDate}>
+        {isOldJewellery
+          ? `Sold ${formatHoldingDate(soldProfitLoss.sale.soldDate)} · linked to ${soldProfitLoss.sale.exchangedForName}`
+          : `Purchased ${formatHoldingDate(holding.purchaseDate)}`}
+      </Text>
     </TouchableOpacity>
   );
 }
@@ -67,30 +72,39 @@ function HoldingCard({ holding, onPress, calcProfitLoss }) {
 export default function PortfolioScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { holdings, liveRates, rateLoading, refreshRates, calcProfitLoss, portfolioSummary } = useGold();
+  const {
+    holdings, liveRates, rateLoading, refreshRates, calcProfitLoss,
+    calcOldJewelleryProfitLoss, portfolioSummary, getSoldHoldingIds,
+  } = useGold();
 
   const [filter, setFilter] = useState('All');
   const [sort, setSort] = useState('Date');
 
   const summary = portfolioSummary();
 
-  let filtered = holdings.filter(h => filter === 'All' || h.carat === filter);
+  const soldHoldingIds = getSoldHoldingIds();
+  const activeHoldings = holdings.filter(holding => !soldHoldingIds.has(holding.id));
+  let filtered = holdings.filter(holding => {
+    if (filter === 'Old jewellery') return soldHoldingIds.has(holding.id);
+    return !soldHoldingIds.has(holding.id) && (filter === 'All' || holding.carat === filter);
+  });
 
   filtered = [...filtered].sort((a, b) => {
-    const plA = calcProfitLoss(a);
-    const plB = calcProfitLoss(b);
+    const plA = soldHoldingIds.has(a.id) ? calcOldJewelleryProfitLoss(a) : calcProfitLoss(a);
+    const plB = soldHoldingIds.has(b.id) ? calcOldJewelleryProfitLoss(b) : calcProfitLoss(b);
     switch (sort) {
-      case 'Value': return (plB?.currentValue || 0) - (plA?.currentValue || 0);
+      case 'Value': return (plB?.saleTotal || plB?.currentValue || 0) - (plA?.saleTotal || plA?.currentValue || 0);
       case 'P&L%': return (plB?.profitPctOnTotal || 0) - (plA?.profitPctOnTotal || 0);
       case 'Grams': return b.grams - a.grams;
       case 'Date': default:
-        return (parseHoldingDate(b.purchaseDate)?.getTime() || 0) - (parseHoldingDate(a.purchaseDate)?.getTime() || 0);
+        return (parseHoldingDate(soldHoldingIds.has(b.id) ? plB?.sale?.soldDate : b.purchaseDate)?.getTime() || 0)
+          - (parseHoldingDate(soldHoldingIds.has(a.id) ? plA?.sale?.soldDate : a.purchaseDate)?.getTime() || 0);
     }
   });
 
   // Donut chart — simple text-based breakdown by type
   const typeBreakdown = {};
-  holdings.forEach(h => {
+  activeHoldings.forEach(h => {
     const pl = calcProfitLoss(h);
     const val = pl?.currentValue || h.totalCostWithAll;
     typeBreakdown[h.jewelryType] = (typeBreakdown[h.jewelryType] || 0) + val;
@@ -207,6 +221,7 @@ export default function PortfolioScreen() {
             key={h.id}
             holding={h}
             calcProfitLoss={calcProfitLoss}
+            soldProfitLoss={soldHoldingIds.has(h.id) ? calcOldJewelleryProfitLoss(h) : null}
             onPress={() => navigation.navigate('HoldingDetail', { holdingId: h.id })}
           />
         ))

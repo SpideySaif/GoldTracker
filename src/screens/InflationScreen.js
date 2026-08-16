@@ -74,9 +74,15 @@ function HoldingInflationCard({ holding, onPress, calcInflationBeat, calcProfitL
 export default function InflationScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { holdings, calcInflationBeat, calcProfitLoss, INDIA_INFLATION_DATA, liveRates } = useGold();
+  const {
+    holdings, calcInflationBeat, calcProfitLoss, INDIA_INFLATION_DATA,
+    liveRates, getSoldHoldingIds,
+  } = useGold();
 
-  const holdingsWithResult = holdings
+  const soldHoldingIds = getSoldHoldingIds();
+  const activeHoldings = holdings.filter(holding => !soldHoldingIds.has(holding.id));
+
+  const holdingsWithResult = activeHoldings
     .map(h => ({ h, result: calcInflationBeat(h) }))
     .filter(({ result }) => result !== null);
 
@@ -142,16 +148,16 @@ export default function InflationScreen() {
       {/* Holdings Analysis */}
       <Text style={styles.listTitle}>HOLDINGS VS INFLATION</Text>
 
-      {holdings.length === 0 ? (
+      {activeHoldings.length === 0 ? (
         <View style={styles.emptyState}>
           <Text style={styles.emptyIcon}>○</Text>
-          <Text style={styles.emptyText}>Add holdings to see inflation analysis</Text>
+          <Text style={styles.emptyText}>No current holdings to analyse</Text>
           <TouchableOpacity style={styles.emptyBtn} onPress={() => navigation.navigate('AddHolding')}>
             <Text style={styles.emptyBtnText}>Add Gold Holding</Text>
           </TouchableOpacity>
         </View>
       ) : (
-        holdings.map(h => (
+        activeHoldings.map(h => (
           <HoldingInflationCard
             key={h.id}
             holding={h}

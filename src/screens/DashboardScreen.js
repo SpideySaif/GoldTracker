@@ -138,10 +138,12 @@ export default function DashboardScreen() {
   const navigation = useNavigation();
   const {
     holdings, liveRates, rateLoading, rateError,
-    lastFetched, refreshRates, portfolioSummary, calcProfitLoss,
+    lastFetched, refreshRates, portfolioSummary, calcProfitLoss, getSoldHoldingIds,
   } = useGold();
 
   const summary = portfolioSummary();
+  const soldHoldingIds = getSoldHoldingIds();
+  const activeHoldings = holdings.filter(holding => !soldHoldingIds.has(holding.id));
 
   return (
     <ScrollView
@@ -182,7 +184,7 @@ export default function DashboardScreen() {
       {/* Portfolio Summary */}
       <PortfolioSummaryCard summary={summary} />
       {/* Holdings List */}
-      {holdings.length > 0 && (
+      {activeHoldings.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>MY HOLDINGS</Text>
@@ -190,7 +192,7 @@ export default function DashboardScreen() {
               <Text style={styles.sectionLink}>See All →</Text>
             </TouchableOpacity>
           </View>
-          {holdings.slice(0, 5).map(h => (
+          {activeHoldings.slice(0, 5).map(h => (
             <HoldingRow
               key={h.id}
               holding={h}

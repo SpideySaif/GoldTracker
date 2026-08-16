@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity,
+  View, Text, ScrollView, TouchableOpacity, TextInput, Alert,
   StyleSheet, RefreshControl, Dimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -175,9 +175,73 @@ function WeightConverter({ liveRates }) {
   );
 }
 
+function ManualRateEditor({ liveRates, onSave }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [rate24K, setRate24K] = useState('');
+  const [rate22K, setRate22K] = useState('');
+  const [rate18K, setRate18K] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setRate24K(liveRates?.rate24K?.toString() || '');
+    setRate22K(liveRates?.rate22K?.toString() || '');
+    setRate18K(liveRates?.rate18K?.toString() || '');
+  }, [isOpen, liveRates]);
+
+  const save = async () => {
+    try {
+      await onSave({ rate24K, rate22K, rate18K });
+      setIsOpen(false);
+    } catch (error) {
+      Alert.alert('Invalid rates', error.message || 'Enter valid rates for all three carats.');
+    }
+  };
+
+  return (
+    <View style={styles.manualRateCard}>
+      <View style={styles.manualRateHeader}>
+        <View>
+          <Text style={styles.sectionTitle}>MANUAL TODAY'S RATES</Text>
+          <Text style={styles.manualRateHint}>Use this if the live-rate service is unavailable.</Text>
+        </View>
+        <TouchableOpacity style={styles.manualRateToggle} onPress={() => setIsOpen(open => !open)}>
+          <Text style={styles.manualRateToggleText}>{isOpen ? 'CANCEL' : 'ADD RATES'}</Text>
+        </TouchableOpacity>
+      </View>
+      {isOpen ? (
+        <>
+          {[
+            { label: '24K rate / gram', value: rate24K, setValue: setRate24K },
+            { label: '22K rate / gram', value: rate22K, setValue: setRate22K },
+            { label: '18K rate / gram', value: rate18K, setValue: setRate18K },
+          ].map(field => (
+            <View style={styles.manualRateInputRow} key={field.label}>
+              <Text style={styles.manualRateLabel}>{field.label}</Text>
+              <View style={styles.manualRateInputWrap}>
+                <Text style={styles.manualRateCurrency}>₹</Text>
+                <TextInput
+                  style={styles.manualRateInput}
+                  value={field.value}
+                  onChangeText={field.setValue}
+                  placeholder="0"
+                  placeholderTextColor={COLORS.muted}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            </View>
+          ))}
+          <TouchableOpacity style={styles.manualRateSaveBtn} onPress={save}>
+            <Text style={styles.manualRateSaveText}>SAVE TODAY'S RATES</Text>
+          </TouchableOpacity>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 export default function LiveRatesScreen() {
   const insets = useSafeAreaInsets();
-  const { liveRates, rateHistory, rateLoading, rateError, refreshRates, lastFetched } = useGold();
+  const { liveRates, rateHistory, rateLoading, rateError, refreshRates, lastFetched, setManualRates } = useGold();
 
   // Show last 30 days of history
   const chartData = rateHistory.slice(-30);
@@ -245,6 +309,7 @@ export default function LiveRatesScreen() {
       </View>
 
       <RateDetailCard liveRates={liveRates} />
+      <ManualRateEditor liveRates={liveRates} onSave={setManualRates} />
       <WeightConverter liveRates={liveRates} />
 
       {/* International */}
@@ -300,6 +365,22 @@ const styles = StyleSheet.create({
   },
   errorText: { color: COLORS.warning, fontSize: 13, fontWeight: '700' },
   errorSub: { color: COLORS.textSub, fontSize: 11, marginTop: 2 },
+
+  manualRateCard: {
+    backgroundColor: COLORS.card, borderRadius: 14, borderWidth: 1,
+    borderColor: COLORS.cardBorder, padding: 14, marginBottom: 12,
+  },
+  manualRateHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  manualRateHint: { color: COLORS.textSub, fontSize: 11, marginTop: 3 },
+  manualRateToggle: { borderWidth: 1, borderColor: COLORS.goldMuted, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  manualRateToggleText: { color: COLORS.goldLight, fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  manualRateInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  manualRateLabel: { color: COLORS.textSub, fontSize: 13 },
+  manualRateInputWrap: { flexDirection: 'row', alignItems: 'center', width: 130, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.cardBorder, borderRadius: 8, paddingHorizontal: 10 },
+  manualRateCurrency: { color: COLORS.gold, fontSize: 14 },
+  manualRateInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 8, paddingLeft: 6, textAlign: 'right' },
+  manualRateSaveBtn: { backgroundColor: COLORS.gold, borderRadius: 8, alignItems: 'center', paddingVertical: 10, marginTop: 16 },
+  manualRateSaveText: { color: '#000', fontSize: 12, fontWeight: '800', letterSpacing: 0.7 },
 
   chartCard: {
     backgroundColor: COLORS.card, borderRadius: 14,

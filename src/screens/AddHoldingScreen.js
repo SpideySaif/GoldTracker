@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
-import { formatINR } from '../utils/formatters';
+import { formatINR, formatGrams } from '../utils/formatters';
 import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
 import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachment } from '../utils/attachments';
 
@@ -57,6 +57,107 @@ function InputField({ label, value, onChange, placeholder, keyboardType = 'defau
           keyboardType={keyboardType}
         />
         {suffix && <Text style={styles.inputSuffix}>{suffix}</Text>}
+      </View>
+    </View>
+  );
+}
+
+function OldJewelleryExchangeCard({ exchange, candidates, onChange, onRemove, showDatePicker, onToggleDatePicker, onDateChange }) {
+  const selectedHolding = candidates.find(holding => holding.id === exchange.holdingId);
+  const originalWeight = selectedHolding?.grams || 0;
+  const saleWeight = exchange.saleMethod === 'melted'
+    ? parseFloat(exchange.meltedGrams) || 0
+    : originalWeight;
+  const rate = parseFloat(exchange.soldAtRate) || 0;
+  const total = saleWeight * rate;
+
+  return (
+    <View style={styles.exchangeCard}>
+      <View style={styles.exchangeHeader}>
+        <Text style={styles.exchangeTitle}>OLD JEWELLERY EXCHANGE</Text>
+        <TouchableOpacity onPress={onRemove}>
+          <Text style={styles.attachmentRemove}>REMOVE</Text>
+        </TouchableOpacity>
+      </View>
+      <Text style={styles.fieldLabel}>SELECT OLD JEWELLERY</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+        <View style={styles.optionRow}>
+          {candidates.map(holding => (
+            <TouchableOpacity
+              key={holding.id}
+              style={[styles.optionBtn, exchange.holdingId === holding.id && styles.optionBtnActive]}
+              onPress={() => onChange({ holdingId: holding.id })}
+            >
+              <Text style={[styles.optionText, exchange.holdingId === holding.id && styles.optionTextActive]}>
+                {holding.name} ({formatGrams(holding.grams)})
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+      {selectedHolding ? (
+        <Text style={[styles.fieldHint, { marginTop: -8, marginBottom: 14 }]}>
+          Original cost: {formatINR(selectedHolding.totalCostWithAll)} · {selectedHolding.carat}
+        </Text>
+      ) : null}
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>DATE SOLD</Text>
+        <TouchableOpacity style={styles.inputRow} onPress={onToggleDatePicker} activeOpacity={0.7}>
+          <Text style={styles.dateInputText}>{exchange.soldDate}</Text>
+          <Text style={styles.dateFormatHint}>dd/MM/yyyy</Text>
+        </TouchableOpacity>
+        {showDatePicker ? (
+          <View style={styles.datePickerWrap}>
+            <DateTimePicker
+              value={parseHoldingDate(exchange.soldDate) || new Date()}
+              mode="date"
+              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              maximumDate={new Date()}
+              onChange={onDateChange}
+            />
+            {Platform.OS === 'ios' ? (
+              <TouchableOpacity style={styles.datePickerDoneBtn} onPress={onToggleDatePicker}>
+                <Text style={styles.datePickerDoneText}>DONE</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>SOLD / EXCHANGED AS</Text>
+        <View style={styles.toggleRow}>
+          {[{ value: 'asIs', label: 'Sold as is' }, { value: 'melted', label: 'Melted' }].map(option => (
+            <TouchableOpacity
+              key={option.value}
+              style={[styles.toggleBtn, exchange.saleMethod === option.value && styles.toggleBtnActive]}
+              onPress={() => onChange({ saleMethod: option.value })}
+            >
+              <Text style={[styles.toggleText, exchange.saleMethod === option.value && styles.toggleTextActive]}>{option.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+      {exchange.saleMethod === 'melted' ? (
+        <InputField
+          label="MELTED WEIGHT"
+          value={exchange.meltedGrams}
+          onChange={meltedGrams => onChange({ meltedGrams })}
+          placeholder={`Up to ${originalWeight || 'the original'}g`}
+          keyboardType="decimal-pad"
+          suffix="grams"
+        />
+      ) : null}
+      <InputField
+        label="SOLD AT PRICE (per gram)"
+        value={exchange.soldAtRate}
+        onChange={soldAtRate => onChange({ soldAtRate })}
+        placeholder="e.g. 7200"
+        keyboardType="decimal-pad"
+        prefix="₹"
+      />
+      <View style={styles.exchangeTotalRow}>
+        <Text style={styles.exchangeTotalLabel}>SALE TOTAL {saleWeight > 0 ? `(${formatGrams(saleWeight)})` : ''}</Text>
+        <Text style={styles.exchangeTotalValue}>{total > 0 ? formatINR(total) : '—'}</Text>
       </View>
     </View>
   );
@@ -117,7 +218,7 @@ export default function AddHoldingScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { holdingId } = route.params || {};
-  const { addHolding, updateHolding, holdings, liveRates, getRateForCarat } = useGold();
+  const { addHolding, updateHolding, holdings, liveRates, getRateForCarat, getSoldHoldingIds } = useGold();
 
   const today = formatHoldingDate(new Date());
 
@@ -144,8 +245,16 @@ export default function AddHoldingScreen() {
     includeGst: existingHolding?.includeGst ?? true,
     notes: existingHolding?.notes || '',
     attachments: existingHolding?.attachments || [],
+    oldJewelleryExchanges: (existingHolding?.oldJewelleryExchanges || []).map(exchange => ({
+      ...exchange,
+      soldDate: exchange.soldDate || today,
+      saleMethod: exchange.saleMethod || 'asIs',
+      meltedGrams: exchange.meltedGrams?.toString() || '',
+      soldAtRate: exchange.soldAtRate?.toString() || '',
+    })),
   });
   const [showPurchaseDatePicker, setShowPurchaseDatePicker] = useState(false);
+  const [exchangeDatePickerId, setExchangeDatePickerId] = useState(null);
 
   const set = useCallback((key, val) => setForm(f => ({ ...f, [key]: val })), []);
   const removeAttachment = useCallback((attachmentId) => {
@@ -182,6 +291,66 @@ export default function AddHoldingScreen() {
 
     set('purchaseDate', formatHoldingDate(selectedDate));
   }, [set]);
+
+  const updateExchange = useCallback((exchangeId, updates) => {
+    setForm(current => ({
+      ...current,
+      oldJewelleryExchanges: (() => {
+        const currentExchange = current.oldJewelleryExchanges.find(exchange => exchange.id === exchangeId);
+        const exchangeUsingSelectedHolding = updates.holdingId
+          ? current.oldJewelleryExchanges.find(exchange =>
+            exchange.id !== exchangeId && exchange.holdingId === updates.holdingId
+          )
+          : null;
+
+        // Switching to an already-linked old item swaps the two selections.
+        // This keeps every existing exchange visible instead of hiding it.
+        return current.oldJewelleryExchanges.map(exchange => {
+          if (exchange.id === exchangeId) return { ...exchange, ...updates };
+          if (exchangeUsingSelectedHolding?.id === exchange.id) {
+            return { ...exchange, holdingId: currentExchange.holdingId };
+          }
+          return exchange;
+        });
+      })(),
+    }));
+  }, []);
+
+  const removeExchange = useCallback((exchangeId) => {
+    setForm(current => ({
+      ...current,
+      oldJewelleryExchanges: current.oldJewelleryExchanges.filter(exchange => exchange.id !== exchangeId),
+    }));
+  }, []);
+
+  const soldHoldingIds = getSoldHoldingIds();
+  const addOldJewelleryExchange = useCallback(() => {
+    const alreadySelected = new Set(form.oldJewelleryExchanges.map(exchange => exchange.holdingId));
+    const available = holdings.find(holding =>
+      holding.id !== holdingId && !soldHoldingIds.has(holding.id) && !alreadySelected.has(holding.id)
+    );
+    if (!available) {
+      Alert.alert('No eligible jewellery', 'Add an old jewellery holding first, or remove an existing exchange selection.');
+      return;
+    }
+    setForm(current => ({
+      ...current,
+      oldJewelleryExchanges: [...current.oldJewelleryExchanges, {
+        id: `exchange-${Date.now()}-${Math.round(Math.random() * 100000)}`,
+        holdingId: available.id,
+        soldDate: today,
+        saleMethod: 'asIs',
+        meltedGrams: '',
+        soldAtRate: '',
+      }],
+    }));
+  }, [form.oldJewelleryExchanges, holdings, holdingId, soldHoldingIds, today]);
+
+  const handleExchangeDateChange = useCallback((exchangeId, event, selectedDate) => {
+    if (Platform.OS === 'android') setExchangeDatePickerId(null);
+    if (event.type === 'dismissed' || !selectedDate) return;
+    updateExchange(exchangeId, { soldDate: formatHoldingDate(selectedDate) });
+  }, [updateExchange]);
 
   const handlePickBills = useCallback(async () => {
     const result = await DocumentPicker.getDocumentAsync({
@@ -288,6 +457,21 @@ export default function AddHoldingScreen() {
     if (!form.boughtGramRate || parseFloat(form.boughtGramRate) <= 0) return Alert.alert('Required', 'Please enter purchase rate per gram');
     if (!parseHoldingDate(form.purchaseDate)) return Alert.alert('Required', 'Please select a valid purchase date');
 
+    const exchangeIds = new Set();
+    for (const exchange of form.oldJewelleryExchanges) {
+      const oldHolding = holdings.find(item => item.id === exchange.holdingId);
+      const saleWeight = exchange.saleMethod === 'melted'
+        ? parseFloat(exchange.meltedGrams)
+        : oldHolding?.grams;
+      if (!oldHolding || exchangeIds.has(exchange.holdingId)) {
+        return Alert.alert('Old jewellery', 'Choose a different saved holding for each exchange.');
+      }
+      if (!parseHoldingDate(exchange.soldDate) || !saleWeight || saleWeight <= 0 || saleWeight > oldHolding.grams || !(parseFloat(exchange.soldAtRate) > 0)) {
+        return Alert.alert('Old jewellery', 'Enter a valid sold date, sale price, and melted weight (when applicable).');
+      }
+      exchangeIds.add(exchange.holdingId);
+    }
+
     const c = computed();
     const holding = {
       name: form.name.trim(),
@@ -309,6 +493,23 @@ export default function AddHoldingScreen() {
       includeGst: form.includeGst,
       notes: form.notes.trim(),
       attachments: form.attachments,
+      oldJewelleryExchanges: form.oldJewelleryExchanges.map(exchange => {
+        const oldHolding = holdings.find(item => item.id === exchange.holdingId);
+        const saleWeight = exchange.saleMethod === 'melted'
+          ? parseFloat(exchange.meltedGrams)
+          : oldHolding.grams;
+        const soldAtRate = parseFloat(exchange.soldAtRate);
+        return {
+          id: exchange.id,
+          holdingId: oldHolding.id,
+          sourceName: oldHolding.name,
+          soldDate: exchange.soldDate,
+          saleMethod: exchange.saleMethod,
+          meltedGrams: exchange.saleMethod === 'melted' ? saleWeight : null,
+          soldAtRate,
+          totalReceived: Math.round(saleWeight * soldAtRate),
+        };
+      }),
       // Precomputed
       goldValue: Math.round(c.goldValue),
       makingAmount: Math.round(c.makingAmount),
@@ -322,7 +523,7 @@ export default function AddHoldingScreen() {
       await addHolding(holding);
     }
     navigation.goBack();
-  }, [form, computed, isEditing, holdingId, updateHolding, addHolding, navigation]);
+  }, [form, computed, isEditing, holdingId, updateHolding, addHolding, navigation, holdings]);
 
   const c = computed();
 
@@ -582,6 +783,39 @@ export default function AddHoldingScreen() {
         </View>
 
         <View style={styles.field}>
+          <View style={styles.fieldLabelRow}>
+            <Text style={[styles.fieldLabel, styles.exchangeFieldLabel]}>OLD JEWELLERY EXCHANGE</Text>
+            <TouchableOpacity style={[styles.autofillBtn, styles.addOldJewelleryBtn]} onPress={addOldJewelleryExchange}>
+              <Text style={styles.autofillText}>+ ADD OLD</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={[styles.fieldHint, { marginTop: -8, marginBottom: 12 }]}>
+            Link jewellery used for this purchase. Linked items become old jewellery and are removed from your active portfolio.
+          </Text>
+          {form.oldJewelleryExchanges.map(exchange => {
+            const linkedToThisHolding = new Set(form.oldJewelleryExchanges.map(item => item.holdingId));
+            const candidates = holdings.filter(holding =>
+              holding.id !== holdingId &&
+              // Keep all items linked to this holding visible while editing.
+              // Items sold through another holding remain unavailable.
+              (!soldHoldingIds.has(holding.id) || linkedToThisHolding.has(holding.id))
+            );
+            return (
+              <OldJewelleryExchangeCard
+                key={exchange.id}
+                exchange={exchange}
+                candidates={candidates}
+                onChange={updates => updateExchange(exchange.id, updates)}
+                onRemove={() => removeExchange(exchange.id)}
+                showDatePicker={exchangeDatePickerId === exchange.id}
+                onToggleDatePicker={() => setExchangeDatePickerId(current => current === exchange.id ? null : exchange.id)}
+                onDateChange={(event, date) => handleExchangeDateChange(exchange.id, event, date)}
+              />
+            );
+          })}
+        </View>
+
+        <View style={styles.field}>
           <Text style={styles.fieldLabel}>BILLS & PHOTOS</Text>
           <View style={styles.attachmentActionRow}>
             <TouchableOpacity style={styles.attachmentActionBtn} onPress={handlePickBills}>
@@ -665,7 +899,24 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5, marginBottom: 8,
   },
   fieldLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  exchangeFieldLabel: { flex: 1, marginRight: 8 },
   fieldHint: { fontSize: 11, color: COLORS.textSub, marginTop: 6 },
+
+  exchangeCard: {
+    backgroundColor: COLORS.card, borderRadius: 12, borderWidth: 1,
+    borderColor: COLORS.goldDark, padding: 12, marginBottom: 12,
+  },
+  exchangeHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    marginBottom: 14,
+  },
+  exchangeTitle: { color: COLORS.goldLight, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  exchangeTotalRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    borderTopWidth: 1, borderTopColor: COLORS.divider, paddingTop: 12, marginTop: 2,
+  },
+  exchangeTotalLabel: { color: COLORS.textSub, fontSize: 12, fontWeight: '700' },
+  exchangeTotalValue: { color: COLORS.goldLight, fontSize: 17, fontWeight: '800' },
 
   optionRow: { flexDirection: 'row', gap: 8 },
   optionBtn: {
@@ -710,6 +961,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.goldMuted,
     borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3,
   },
+  addOldJewelleryBtn: { paddingHorizontal: 8, flexShrink: 0 },
   autofillText: { fontSize: 9, color: COLORS.gold, fontWeight: '700', letterSpacing: 0.5 },
 
   toggleRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
