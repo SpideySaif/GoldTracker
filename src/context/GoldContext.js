@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseHoldingDate } from '../utils/holdingDates';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -232,10 +232,12 @@ export function GoldProvider({ children }) {
   const [lastFetched, setLastFetched] = useState(null);
   const [backupLoading, setBackupLoading] = useState(false);
   const [backupMeta, setBackupMeta] = useState(null);
+  const storageLoadPromiseRef = useRef(null);
+  const restoreGenerationRef = useRef(0);
 
   // Load all data from storage on mount
   useEffect(() => {
-    loadStoredData();
+    storageLoadPromiseRef.current = loadStoredData();
   }, []);
 
   async function loadStoredData() {
@@ -274,10 +276,14 @@ export function GoldProvider({ children }) {
       return;
     }
 
+    const refreshGeneration = restoreGenerationRef.current;
     setRateLoading(true);
     setRateError(null);
     try {
       const rates = await fetchLiveGoldRate();
+      // A restore started while the request was in flight. Keep the imported
+      // rate data instead of letting this background refresh overwrite it.
+      if (refreshGeneration !== restoreGenerationRef.current) return;
       const fetchedAt = rates.timestamp ? new Date(rates.timestamp) : new Date();
       setLiveRates(rates);
       setLastFetched(fetchedAt);
@@ -295,6 +301,7 @@ export function GoldProvider({ children }) {
         return newHistory;
       });
     } catch (err) {
+      if (refreshGeneration !== restoreGenerationRef.current) return;
       setRateError(err.message);
     } finally {
       setRateLoading(false);
@@ -402,6 +409,11 @@ export function GoldProvider({ children }) {
       throw new Error('Invalid backup file');
     }
 
+    // Finish the initial device load first. Without this, a slow AsyncStorage
+    // read can apply the old local state after the restored state.
+    restoreGenerationRef.current += 1;
+    await storageLoadPromiseRef.current;
+
     const backupHoldingsById = new Map(
       parsed.holdings.filter(holding => holding?.id).map(holding => [holding.id, holding])
     );
@@ -432,24 +444,31 @@ export function GoldProvider({ children }) {
 
     // Backups created before the store master existed do not have this field.
     const restoredStores = Array.isArray(parsed.stores) ? parsed.stores : [];
+    const restoredRates = parsed.liveRates && typeof parsed.liveRates === 'object'
+      ? parsed.liveRates
+      : null;
+    const restoredRateHistory = Array.isArray(parsed.rateHistory) ? parsed.rateHistory : [];
 
+    // Restore is deliberately a replacement, not a merge: every collection
+    // comes from the selected backup, and collections absent from an older
+    // backup are cleared rather than retaining data from this device.
     setHoldings(restoredHoldings);
     setStores(restoredStores);
-    await Promise.all([
-      AsyncStorage.setItem(STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings)),
-      AsyncStorage.setItem(STORAGE_KEYS.STORES, JSON.stringify(restoredStores)),
+    setLiveRates(restoredRates);
+    setLastFetched(restoredRates?.timestamp ? new Date(restoredRates.timestamp) : null);
+    setRateHistory(restoredRateHistory);
+    setRateError(null);
+    await AsyncStorage.multiSet([
+      [STORAGE_KEYS.HOLDINGS, JSON.stringify(restoredHoldings)],
+      [STORAGE_KEYS.STORES, JSON.stringify(restoredStores)],
+      ...(restoredRates ? [[STORAGE_KEYS.RATE_CACHE, JSON.stringify(restoredRates)]] : []),
+      ...(Array.isArray(parsed.rateHistory) ? [[STORAGE_KEYS.RATE_HISTORY, JSON.stringify(restoredRateHistory)]] : []),
     ]);
-
-    if (parsed.liveRates) {
-      setLiveRates(parsed.liveRates);
-      await AsyncStorage.setItem(STORAGE_KEYS.RATE_CACHE, JSON.stringify(parsed.liveRates));
-      setLastFetched(parsed.liveRates.timestamp ? new Date(parsed.liveRates.timestamp) : null);
-    }
-
-    if (Array.isArray(parsed.rateHistory)) {
-      setRateHistory(parsed.rateHistory);
-      await AsyncStorage.setItem(STORAGE_KEYS.RATE_HISTORY, JSON.stringify(parsed.rateHistory));
-    }
+    const absentBackupKeys = [
+      ...(!restoredRates ? [STORAGE_KEYS.RATE_CACHE] : []),
+      ...(!Array.isArray(parsed.rateHistory) ? [STORAGE_KEYS.RATE_HISTORY] : []),
+    ];
+    if (absentBackupKeys.length) await AsyncStorage.multiRemove(absentBackupKeys);
 
     const syncedAt = new Date().toISOString();
       const nextBackupMeta = {
