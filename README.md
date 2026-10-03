@@ -56,8 +56,8 @@ For each piece of gold, you can enter:
 
 The app uses two free, no-key-required APIs:
 
-1. **metals.live** → USD spot price for gold (per troy oz)
-2. **frankfurter.app** → USD to INR exchange rate
+1. **Gold API** (`api.gold-api.com`) → USD spot price for gold (per troy oz)
+2. **Frankfurter v2** (`api.frankfurter.dev`) → USD to INR exchange rate
 
 Formula:
 ```
@@ -66,9 +66,10 @@ INR/gram (22K) = 24K rate × (22/24)
 INR/gram (18K) = 24K rate × (18/24)
 ```
 
-**Fallback**: goldprice.org (direct INR data)
-
-Rates are cached locally and refreshed at most once per 15 minutes. A 90-day history is stored for the chart.
+Requests time out after 10 seconds so an unavailable provider does not leave the
+refresh spinner running indefinitely. The last successful rates remain cached
+locally, and the app refreshes them at most once per local calendar day when it
+opens (or whenever you manually refresh). A 90-day history is stored for the chart.
 
 ---
 

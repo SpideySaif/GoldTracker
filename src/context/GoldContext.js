@@ -144,49 +144,53 @@ function normalizeOldJewelleryExchanges(exchanges, holdingId, backupHoldingsById
   });
 }
 
-// Fetch gold price from multiple free APIs (INR/gram for 22K and 24K)
-async function fetchLiveGoldRate() {
-  // GoldAPI.io free tier — returns USD/troy oz
-  // We'll use metals-api or goldprice.org scrape-friendly endpoint
-  // Using metals.live which has CORS-friendly free data
-  const endpoints = [
-    {
-      url: 'https://api.metals.live/v1/spot/gold',
-      parse: (data) => {
-        // Returns USD per troy oz
-        const usdPerOz = data[0]?.price || data?.price;
-        if (!usdPerOz) throw new Error('No data');
-        return usdPerOz;
-      }
-    },
-    {
-      url: 'https://api.frankfurter.app/latest?from=USD&to=INR',
-      parse: null, // Used for USD→INR conversion
-    }
-  ];
+const GOLD_PRICE_URL = 'https://api.gold-api.com/price/XAU';
+const USD_INR_URL = 'https://api.frankfurter.dev/v2/rate/usd/inr';
+const RATE_REQUEST_TIMEOUT_MS = 10000;
+
+async function fetchRateJson(url, sourceName) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), RATE_REQUEST_TIMEOUT_MS);
 
   try {
-    // Fetch gold in USD and USD/INR rate simultaneously
-    const [goldRes, fxRes] = await Promise.all([
-      fetch('https://api.metals.live/v1/spot/gold', { 
-        headers: { 'Accept': 'application/json' }
-      }),
-      fetch('https://api.frankfurter.app/latest?from=USD&to=INR')
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`${sourceName} returned HTTP ${response.status}`);
+    }
+    return await response.json();
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`${sourceName} timed out`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+// Fetch the keyless USD gold spot price and USD/INR rate, then convert to INR/gram.
+async function fetchLiveGoldRate() {
+  try {
+    const [goldData, fxData] = await Promise.all([
+      fetchRateJson(GOLD_PRICE_URL, 'Gold API'),
+      fetchRateJson(USD_INR_URL, 'Frankfurter'),
     ]);
 
-    const goldData = await goldRes.json();
-    const fxData = await fxRes.json();
-
-    const usdPerTroyOz = Array.isArray(goldData) ? goldData[0]?.price : goldData?.price;
-    const usdToInr = fxData?.rates?.INR;
-
-    if (!usdPerTroyOz || !usdToInr) throw new Error('Invalid data');
+    const usdPerTroyOz = Number(goldData?.price);
+    const usdToInr = Number(fxData?.rate);
+    if (!Number.isFinite(usdPerTroyOz) || usdPerTroyOz <= 0) {
+      throw new Error('Gold API returned an invalid price');
+    }
+    if (!Number.isFinite(usdToInr) || usdToInr <= 0) {
+      throw new Error('Frankfurter returned an invalid exchange rate');
+    }
 
     const troyOzToGram = 31.1035;
     const inrPerGram24K = (usdPerTroyOz * usdToInr) / troyOzToGram;
-    // 22K = 24K * (22/24)
     const inrPerGram22K = inrPerGram24K * (22 / 24);
-    // 18K
     const inrPerGram18K = inrPerGram24K * (18 / 24);
 
     return {
@@ -196,31 +200,11 @@ async function fetchLiveGoldRate() {
       usdPerOz: Math.round(usdPerTroyOz),
       usdToInr: Math.round(usdToInr * 100) / 100,
       timestamp: new Date().toISOString(),
-      source: 'metals.live + frankfurter.app',
-      markupPercentage: 8, // Add markup info
+      source: 'Gold API + Frankfurter',
+      markupPercentage: 8,
     };
-  } catch (err) {
-    // Fallback: try goldprice.org
-    try {
-      const res = await fetch('https://data-asg.goldprice.org/dbXRates/INR');
-      const data = await res.json();
-      const inrPerOz = data?.items?.[0]?.xauPrice;
-      if (!inrPerOz) throw new Error('No fallback data');
-      const troyOzToGram = 31.1035;
-      const rate24K = Math.round(inrPerOz / troyOzToGram);
-      return {
-        rate24K: applyMarkup(rate24K),
-        rate22K: applyMarkup(Math.round(rate24K * 22 / 24)),
-        rate18K: applyMarkup(Math.round(rate24K * 18 / 24)),
-        usdPerOz: null,
-        usdToInr: null,
-        timestamp: new Date().toISOString(),
-        source: 'goldprice.org',
-        markupPercentage: 8, // Add markup info
-      };
-    } catch (fallbackErr) {
-      throw new Error('All rate sources failed');
-    }
+  } catch (error) {
+    throw new Error(`Live rate unavailable: ${error.message}`);
   }
 }
 
