@@ -1,4 +1,4 @@
-package com.yourname.goldtracker
+package com.saif.goldvault
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory

@@ -87,9 +87,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.yourname.goldtracker'
+    namespace 'com.saif.goldvault'
     defaultConfig {
-        applicationId 'com.yourname.goldtracker'
+        applicationId 'com.saif.goldvault'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

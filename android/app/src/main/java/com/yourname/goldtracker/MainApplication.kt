@@ -1,4 +1,4 @@
-package com.yourname.goldtracker
+package com.saif.goldvault
 
 import android.app.Application
 import android.content.res.Configuration

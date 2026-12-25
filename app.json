@@ -16,14 +16,14 @@
     ],
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.yourname.goldtracker"
+      "bundleIdentifier": "com.saif.goldvault"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0A0A0B"
       },
-      "package": "com.yourname.goldtracker"
+      "package": "com.saif.goldvault"
     },
     "plugins": [
       "@react-native-community/datetimepicker"

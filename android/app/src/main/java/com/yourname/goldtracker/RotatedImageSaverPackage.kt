@@ -1,4 +1,4 @@
-package com.yourname.goldtracker
+package com.saif.goldvault
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
