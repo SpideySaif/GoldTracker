@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR, timeAgo } from '../utils/formatters';
+import { MenuButton } from '../components/AppMenu';
 
 const { width } = Dimensions.get('window');
 const CHART_WIDTH = width - 64;
@@ -255,7 +256,10 @@ export default function LiveRatesScreen() {
       }
     >
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>LIVE RATES</Text>
+        <View style={styles.headerLeft}>
+          <MenuButton />
+          <Text style={styles.headerTitle}>LIVE RATES</Text>
+        </View>
         <TouchableOpacity style={styles.refreshBtn} onPress={refreshRates}>
           <Text style={styles.refreshText}>↻ REFRESH</Text>
         </TouchableOpacity>
@@ -340,6 +344,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'center', paddingVertical: 20,
   },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   headerTitle: { fontSize: 22, fontWeight: '800', color: COLORS.gold, letterSpacing: 3 },
   refreshBtn: {
     borderWidth: 1, borderColor: COLORS.goldMuted,

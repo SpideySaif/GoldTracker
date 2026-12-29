@@ -7,6 +7,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent } from '../utils/formatters';
+import { MenuButton } from '../components/AppMenu';
 
 function HoldingInflationCard({ holding, onPress, calcInflationBeat, calcProfitLoss }) {
   const result = calcInflationBeat(holding);
@@ -99,7 +100,10 @@ export default function InflationScreen() {
       contentContainerStyle={styles.content}
     >
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>INFLATION</Text>
+        <View style={styles.headerLeft}>
+          <MenuButton />
+          <Text style={styles.headerTitle}>INFLATION</Text>
+        </View>
       </View>
 
       {/* India Inflation Context */}
@@ -192,7 +196,8 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   content: { paddingHorizontal: 16 },
 
-  header: { paddingVertical: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingVertical: 20 },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   headerTitle: { fontSize: 22, fontWeight: '800', color: COLORS.gold, letterSpacing: 3 },
 
   sectionTitle: {

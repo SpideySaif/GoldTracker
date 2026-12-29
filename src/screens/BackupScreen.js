@@ -8,6 +8,7 @@ import { Directory, File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
+import { MenuButton } from '../components/AppMenu';
 
 function formatSyncTime(value) {
   if (!value) return 'Never';
@@ -154,7 +155,10 @@ export default function BackupScreen() {
       contentContainerStyle={styles.content}
     >
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>SYNC & BACKUP</Text>
+        <View style={styles.headerTitleRow}>
+          <MenuButton />
+          <Text style={styles.headerTitle}>SYNC & BACKUP</Text>
+        </View>
         <Text style={styles.headerSub}>Keep the same data across phones using Google Drive backups</Text>
       </View>
 
@@ -266,6 +270,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16 },
 
   header: { paddingVertical: 20 },
+  headerTitleRow: { flexDirection: 'row', alignItems: 'center' },
   headerTitle: { fontSize: 22, fontWeight: '800', color: COLORS.gold, letterSpacing: 3 },
   headerSub: { fontSize: 12, color: COLORS.textSub, marginTop: 4, lineHeight: 18 },
 

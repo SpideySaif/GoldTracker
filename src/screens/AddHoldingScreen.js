@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity, Image,
   StyleSheet, Alert, KeyboardAvoidingView, Platform, Modal, Pressable,
@@ -17,22 +17,21 @@ import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachm
 const CARATS = ['24K', '22K', '18K', '14K'];
 const GST_RATE = 3; // India gold GST
 
-function FieldLabel({ label, required = false, error }) {
+function FieldLabel({ label, required = false }) {
   return (
     <View style={styles.fieldLabelBlock}>
       <Text style={styles.fieldLabel}>
         {label}
         {required ? <Text style={styles.requiredMark}> *</Text> : null}
       </Text>
-      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
 }
 
-function OptionPicker({ label, options, value, onChange, required = false, error }) {
+function OptionPicker({ label, options, value, onChange, required = false, error, onLayout }) {
   return (
-    <View style={styles.field}>
-      <FieldLabel label={label} required={required} error={error} />
+    <View style={styles.field} onLayout={onLayout}>
+      <FieldLabel label={label} required={required} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
         <View style={styles.optionRow}>
           {options.map(opt => (
@@ -49,14 +48,15 @@ function OptionPicker({ label, options, value, onChange, required = false, error
           ))}
         </View>
       </ScrollView>
+      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
 }
 
-function InputField({ label, value, onChange, placeholder, keyboardType = 'default', prefix, suffix, required = false, error }) {
+function InputField({ label, value, onChange, placeholder, keyboardType = 'default', prefix, suffix, required = false, error, onLayout }) {
   return (
-    <View style={styles.field}>
-      <FieldLabel label={label} required={required} error={error} />
+    <View style={styles.field} onLayout={onLayout}>
+      <FieldLabel label={label} required={required} />
       <View style={styles.inputRow}>
         {prefix && <Text style={styles.inputPrefix}>{prefix}</Text>}
         <TextInput
@@ -69,6 +69,7 @@ function InputField({ label, value, onChange, placeholder, keyboardType = 'defau
         />
         {suffix && <Text style={styles.inputSuffix}>{suffix}</Text>}
       </View>
+      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
 }
@@ -271,6 +272,8 @@ export default function AddHoldingScreen() {
   const [exchangeDatePickerId, setExchangeDatePickerId] = useState(null);
   const [storeMenuVisible, setStoreMenuVisible] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
+  const scrollRef = useRef(null);
+  const fieldLayouts = useRef({});
   const selectedStore = stores.find(store => store.id === form.storeId);
 
   const set = useCallback((key, val) => setForm(f => ({ ...f, [key]: val })), []);
@@ -281,6 +284,22 @@ export default function AddHoldingScreen() {
       const next = { ...current };
       delete next[key];
       return next;
+    });
+  }, []);
+  const setFieldLayout = useCallback(key => event => {
+    fieldLayouts.current[key] = event.nativeEvent.layout.y;
+  }, []);
+  const scrollToFirstError = useCallback(errors => {
+    const firstError = ['name', 'grams', 'purchaseDate', 'boughtGramRate', 'oldJewellery']
+      .find(key => errors[key]);
+
+    if (!firstError) return;
+
+    requestAnimationFrame(() => {
+      const y = fieldLayouts.current[firstError];
+      if (typeof y === 'number') {
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+      }
     });
   }, []);
   const removeAttachment = useCallback((attachmentId) => {
@@ -506,6 +525,7 @@ export default function AddHoldingScreen() {
 
     if (Object.keys(nextErrors).length > 0) {
       setValidationErrors(nextErrors);
+      scrollToFirstError(nextErrors);
       return;
     }
 
@@ -516,11 +536,15 @@ export default function AddHoldingScreen() {
         ? parseFloat(exchange.meltedGrams)
         : oldHolding?.grams;
       if (!oldHolding || exchangeIds.has(exchange.holdingId)) {
-        setValidationErrors({ oldJewellery: 'Choose a different saved holding for each exchange.' });
+        const errors = { oldJewellery: 'Choose a different saved holding for each exchange.' };
+        setValidationErrors(errors);
+        scrollToFirstError(errors);
         return;
       }
       if (!parseHoldingDate(exchange.soldDate) || !saleWeight || saleWeight <= 0 || saleWeight > oldHolding.grams || !(parseFloat(exchange.soldAtRate) > 0)) {
-        setValidationErrors({ oldJewellery: 'Enter a valid sold date, sale price, and melted weight (when applicable).' });
+        const errors = { oldJewellery: 'Enter a valid sold date, sale price, and melted weight (when applicable).' };
+        setValidationErrors(errors);
+        scrollToFirstError(errors);
         return;
       }
       exchangeIds.add(exchange.holdingId);
@@ -579,7 +603,7 @@ export default function AddHoldingScreen() {
       await addHolding(holding);
     }
     navigation.goBack();
-  }, [form, computed, isEditing, holdingId, updateHolding, addHolding, navigation, holdings]);
+  }, [form, computed, isEditing, holdingId, updateHolding, addHolding, navigation, holdings, scrollToFirstError]);
 
   const c = computed();
 
@@ -598,7 +622,12 @@ export default function AddHoldingScreen() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* Name */}
         <InputField
           label="NAME / DESCRIPTION"
@@ -607,6 +636,7 @@ export default function AddHoldingScreen() {
           placeholder="e.g. Mangalsutra, Gold Coin 5g"
           required
           error={validationErrors.name}
+          onLayout={setFieldLayout('name')}
         />
 
         {/* Carat */}
@@ -625,14 +655,14 @@ export default function AddHoldingScreen() {
           suffix="grams"
           required
           error={validationErrors.grams}
+          onLayout={setFieldLayout('grams')}
         />
 
         {/* Purchase Date */}
-        <View style={styles.field}>
+        <View style={styles.field} onLayout={setFieldLayout('purchaseDate')}>
           <FieldLabel
             label="DATE OF PURCHASE"
             required
-            error={validationErrors.purchaseDate}
           />
           <TouchableOpacity
             style={styles.inputRow}
@@ -642,6 +672,9 @@ export default function AddHoldingScreen() {
             <Text style={styles.dateInputText}>{form.purchaseDate}</Text>
             <Text style={styles.dateFormatHint}>dd/MM/yyyy</Text>
           </TouchableOpacity>
+          {validationErrors.purchaseDate ? (
+            <Text style={styles.fieldError}>{validationErrors.purchaseDate}</Text>
+          ) : null}
           {showPurchaseDatePicker ? (
             <View style={styles.datePickerWrap}>
               <DateTimePicker
@@ -716,15 +749,12 @@ export default function AddHoldingScreen() {
         </View>
 
         {/* Purchase Rate */}
-        <View style={styles.field}>
+        <View style={styles.field} onLayout={setFieldLayout('boughtGramRate')}>
           <View style={styles.fieldLabelRow}>
             <View style={styles.fieldLabelRowLabel}>
               <Text style={styles.fieldLabel}>
                 PURCHASE RATE (per gram)<Text style={styles.requiredMark}> *</Text>
               </Text>
-              {validationErrors.boughtGramRate ? (
-                <Text style={styles.fieldError}>{validationErrors.boughtGramRate}</Text>
-              ) : null}
             </View>
             {liveRates && (
               <TouchableOpacity onPress={autofillRate} style={styles.autofillBtn}>
@@ -743,6 +773,9 @@ export default function AddHoldingScreen() {
               keyboardType="decimal-pad"
             />
           </View>
+          {validationErrors.boughtGramRate ? (
+            <Text style={styles.fieldError}>{validationErrors.boughtGramRate}</Text>
+          ) : null}
           {liveRates && (
             <Text style={styles.fieldHint}>
               Current {form.carat} rate: {formatINR(getRateForCarat(form.carat))}/g
@@ -898,13 +931,10 @@ export default function AddHoldingScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.field}>
+        <View style={styles.field} onLayout={setFieldLayout('oldJewellery')}>
           <View style={styles.fieldLabelRow}>
             <View style={styles.fieldLabelRowLabel}>
               <Text style={[styles.fieldLabel, styles.exchangeFieldLabel]}>OLD JEWELLERY EXCHANGE</Text>
-              {validationErrors.oldJewellery ? (
-                <Text style={styles.fieldError}>{validationErrors.oldJewellery}</Text>
-              ) : null}
             </View>
             <TouchableOpacity style={[styles.autofillBtn, styles.addOldJewelleryBtn]} onPress={addOldJewelleryExchange}>
               <Text style={styles.autofillText}>+ ADD</Text>
@@ -934,6 +964,9 @@ export default function AddHoldingScreen() {
               />
             );
           })}
+          {validationErrors.oldJewellery ? (
+            <Text style={styles.fieldError}>{validationErrors.oldJewellery}</Text>
+          ) : null}
         </View>
 
         <View style={styles.field}>

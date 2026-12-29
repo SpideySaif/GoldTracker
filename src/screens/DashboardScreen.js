@@ -8,6 +8,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent, formatGrams, timeAgo } from '../utils/formatters';
+import { MenuButton } from '../components/AppMenu';
 
 const { width } = Dimensions.get('window');
 
@@ -159,9 +160,12 @@ export default function DashboardScreen() {
     >
       {/* Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.headerGreeting}>GOLD VAULT</Text>
-          <Text style={styles.headerSub}>Gold Portfolio Tracker</Text>
+        <View style={styles.headerLeft}>
+          <MenuButton />
+          <View>
+            <Text style={styles.headerGreeting}>GOLD VAULT</Text>
+            <Text style={styles.headerSub}>Gold Portfolio Tracker</Text>
+          </View>
         </View>
         <TouchableOpacity
           style={styles.addBtn}
@@ -216,6 +220,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'center', paddingVertical: 20,
   },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   headerGreeting: {
     fontSize: 22, fontWeight: '800', color: COLORS.gold,
     letterSpacing: 3,

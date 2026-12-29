@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -36,11 +36,14 @@ export default function StoreMasterScreen() {
   const [form, setForm] = useState(EMPTY_STORE);
   const [editingId, setEditingId] = useState(null);
   const [formModalVisible, setFormModalVisible] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [dialog, setDialog] = useState(null);
 
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }));
   const reset = () => {
     setForm(EMPTY_STORE);
     setEditingId(null);
+    setNameError('');
   };
   const closeForm = () => {
     reset();
@@ -52,16 +55,21 @@ export default function StoreMasterScreen() {
   };
   const save = async () => {
     if (!form.name.trim()) {
-      Alert.alert('Store name required', 'Enter the jeweller or store name.');
+      setNameError('Store / jeweller name is required.');
       return;
     }
+    const wasEditing = !!editingId;
     const store = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()]));
     try {
       if (editingId) await updateStore(editingId, store);
       else await addStore(store);
       closeForm();
+      setDialog({
+        title: wasEditing ? 'Store updated' : 'Store added',
+        message: wasEditing ? 'The store was updated successfully.' : 'The store was added successfully.',
+      });
     } catch (error) {
-      Alert.alert('Could not save store', error.message || 'Please try again.');
+      setDialog({ title: 'Could not save store', message: error.message || 'Please try again.' });
     }
   };
   const edit = store => {
@@ -71,15 +79,29 @@ export default function StoreMasterScreen() {
   };
   const remove = store => {
     if (holdings.some(holding => holding.storeId === store.id)) {
-      Alert.alert('Store in use', 'This store is linked to a holding. Change the holding first, or edit this store instead.');
+      setDialog({ title: 'Store in use', message: 'This store is linked to a holding. Change the holding first, or edit this store instead.' });
       return;
     }
-    Alert.alert('Delete store', `Remove “${store.name}”?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: async () => {
-        try { await deleteStore(store.id); } catch (error) { Alert.alert('Could not delete store', error.message); }
-      } },
-    ]);
+    setDialog({
+      kind: 'confirm',
+      title: 'Delete store?',
+      message: `Remove “${store.name}”?`,
+      store,
+    });
+  };
+
+  const confirmDelete = async () => {
+    const store = dialog?.store;
+    setDialog(null);
+    if (!store) return;
+
+    try {
+      await deleteStore(store.id);
+      if (editingId === store.id) closeForm();
+      setDialog({ title: 'Store deleted', message: 'The store was deleted successfully.' });
+    } catch (error) {
+      setDialog({ title: 'Could not delete store', message: error.message || 'Please try again.' });
+    }
   };
 
   return (
@@ -109,7 +131,17 @@ export default function StoreMasterScreen() {
           <View style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.formTitle}>{editingId ? 'EDIT STORE' : 'ADD STORE'}</Text>
-              <Field label="STORE / JEWELLER NAME" value={form.name} onChange={value => set('name', value)} placeholder="e.g. Tanishq" />
+              <View style={styles.field}>
+                <Text style={styles.label}>STORE / JEWELLER NAME <Text style={styles.requiredMark}>*</Text></Text>
+                <TextInput
+                  style={[styles.input, nameError && styles.inputError]}
+                  value={form.name}
+                  onChangeText={value => { set('name', value); setNameError(''); }}
+                  placeholder="e.g. Tanishq"
+                  placeholderTextColor={COLORS.muted}
+                />
+                {nameError ? <Text style={styles.fieldError}>{nameError}</Text> : null}
+              </View>
               <Field label="ADDRESS" value={form.address} onChange={value => set('address', value)} placeholder="Store address" multiline />
               <Field label="LICENSE NO." value={form.licenseNo} onChange={value => set('licenseNo', value)} placeholder="Optional licence number" />
               <Field label="PHONE" value={form.phone} onChange={value => set('phone', value)} placeholder="Optional phone number" keyboardType="phone-pad" />
@@ -120,6 +152,27 @@ export default function StoreMasterScreen() {
                 <TouchableOpacity style={styles.saveBtn} onPress={save}><Text style={styles.saveText}>{editingId ? 'UPDATE STORE' : 'SAVE STORE'}</Text></TouchableOpacity>
               </View>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={!!dialog} transparent animationType="fade" onRequestClose={() => setDialog(null)}>
+        <View style={styles.dialogBackdrop}>
+          <View style={styles.dialogCard}>
+            <Text style={styles.dialogTitle}>{dialog?.title}</Text>
+            <Text style={styles.dialogMessage}>{dialog?.message}</Text>
+            <View style={styles.dialogActions}>
+              {dialog?.kind === 'confirm' ? (
+                <TouchableOpacity style={styles.dialogCancelBtn} onPress={() => setDialog(null)}>
+                  <Text style={styles.dialogCancelText}>CANCEL</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.dialogOkBtn, dialog?.kind === 'confirm' && styles.dialogDeleteBtn]}
+                onPress={dialog?.kind === 'confirm' ? confirmDelete : () => setDialog(null)}
+              >
+                <Text style={styles.dialogOkText}>{dialog?.kind === 'confirm' ? 'DELETE' : 'OK'}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -135,7 +188,9 @@ const styles = StyleSheet.create({
   headerAddBtn: { backgroundColor: COLORS.gold, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 }, headerAddText: { color: '#000', fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   formTitle: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.3, marginBottom: 14 },
   field: { marginBottom: 13 }, label: { color: COLORS.gold, fontSize: 10, fontWeight: '700', letterSpacing: 1.1, marginBottom: 6 },
-  input: { color: COLORS.text, fontSize: 14, backgroundColor: COLORS.surface, borderRadius: 8, borderWidth: 1, borderColor: COLORS.cardBorder, paddingHorizontal: 12, paddingVertical: 10 }, inputMultiline: { minHeight: 72 },
+  requiredMark: { color: COLORS.danger },
+  input: { color: COLORS.text, fontSize: 14, backgroundColor: COLORS.surface, borderRadius: 8, borderWidth: 1, borderColor: COLORS.cardBorder, paddingHorizontal: 12, paddingVertical: 10 }, inputError: { borderColor: COLORS.danger }, inputMultiline: { minHeight: 72 },
+  fieldError: { color: COLORS.danger, fontSize: 11, fontWeight: '600', marginTop: 5 },
   formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 2 }, cancelBtn: { paddingHorizontal: 12, paddingVertical: 10 }, cancelText: { color: COLORS.textSub, fontSize: 12, fontWeight: '700' },
   saveBtn: { backgroundColor: COLORS.gold, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10 }, saveText: { color: '#000', fontSize: 12, fontWeight: '800' },
   sectionTitle: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.3, marginBottom: 10 }, empty: { color: COLORS.textSub, fontSize: 13 },
@@ -144,4 +199,14 @@ const styles = StyleSheet.create({
   deleteBtn: { paddingLeft: 12, paddingVertical: 8 }, deleteText: { color: COLORS.danger, fontSize: 10, fontWeight: '800' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
   modalCard: { maxHeight: '88%', backgroundColor: COLORS.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: COLORS.goldDark, padding: 18 },
+  dialogBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 24 },
+  dialogCard: { backgroundColor: COLORS.card, borderRadius: 16, borderWidth: 1, borderColor: COLORS.goldDark, padding: 18 },
+  dialogTitle: { color: COLORS.gold, fontSize: 15, fontWeight: '800', marginBottom: 8 },
+  dialogMessage: { color: COLORS.textSub, fontSize: 13, lineHeight: 19 },
+  dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, marginTop: 18 },
+  dialogCancelBtn: { paddingHorizontal: 12, paddingVertical: 10 },
+  dialogCancelText: { color: COLORS.textSub, fontSize: 11, fontWeight: '800' },
+  dialogOkBtn: { backgroundColor: COLORS.gold, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 },
+  dialogDeleteBtn: { backgroundColor: COLORS.danger },
+  dialogOkText: { color: '#000', fontSize: 11, fontWeight: '800' },
 });

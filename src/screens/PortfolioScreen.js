@@ -9,6 +9,7 @@ import { useGold } from '../context/GoldContext';
 import { COLORS } from '../utils/theme';
 import { formatINR, formatPercent, formatGrams } from '../utils/formatters';
 import { formatHoldingDate, parseHoldingDate } from '../utils/holdingDates';
+import { MenuButton } from '../components/AppMenu';
 
 const FILTERS = ['All', '24K', '22K', '18K', 'Old jewellery'];
 const SORT_OPTIONS = ['Date', 'Value', 'P&L%', 'Grams'];
@@ -129,7 +130,10 @@ export default function PortfolioScreen() {
     >
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>PORTFOLIO</Text>
+        <View style={styles.headerLeft}>
+          <MenuButton />
+          <Text style={styles.headerTitle}>PORTFOLIO</Text>
+        </View>
         <TouchableOpacity style={styles.addBtn} onPress={() => navigation.navigate('AddHolding')}>
           <Text style={styles.addBtnText}>+ ADD</Text>
         </TouchableOpacity>
@@ -320,6 +324,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'center', paddingVertical: 20,
   },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   headerTitle: { fontSize: 22, fontWeight: '800', color: COLORS.gold, letterSpacing: 3 },
   addBtn: {
     backgroundColor: COLORS.gold, borderRadius: 8,
