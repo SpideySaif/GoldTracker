@@ -22,7 +22,7 @@ class MainApplication : Application(), ReactApplication {
     add(RotatedImageSaverPackage())
   }
 
-  override val reactNativeHost: ReactNativeHost = object : DefaultReactNativeHost(this) {
+  override val reactNativeHost: ReactNativeHost = object : DefaultReactNativeHost(this@MainApplication) {
     override fun getPackages(): List<ReactPackage> = packages
 
     override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"
