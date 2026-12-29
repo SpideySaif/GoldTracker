@@ -17,10 +17,22 @@ import { createAttachmentFromAssetAsync, getAttachmentPreviewUri, isImageAttachm
 const CARATS = ['24K', '22K', '18K', '14K'];
 const GST_RATE = 3; // India gold GST
 
-function OptionPicker({ label, options, value, onChange }) {
+function FieldLabel({ label, required = false, error }) {
+  return (
+    <View style={styles.fieldLabelBlock}>
+      <Text style={styles.fieldLabel}>
+        {label}
+        {required ? <Text style={styles.requiredMark}> *</Text> : null}
+      </Text>
+      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
+    </View>
+  );
+}
+
+function OptionPicker({ label, options, value, onChange, required = false, error }) {
   return (
     <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <FieldLabel label={label} required={required} error={error} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
         <View style={styles.optionRow}>
           {options.map(opt => (
@@ -41,10 +53,10 @@ function OptionPicker({ label, options, value, onChange }) {
   );
 }
 
-function InputField({ label, value, onChange, placeholder, keyboardType = 'default', prefix, suffix }) {
+function InputField({ label, value, onChange, placeholder, keyboardType = 'default', prefix, suffix, required = false, error }) {
   return (
     <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <FieldLabel label={label} required={required} error={error} />
       <View style={styles.inputRow}>
         {prefix && <Text style={styles.inputPrefix}>{prefix}</Text>}
         <TextInput
@@ -258,9 +270,19 @@ export default function AddHoldingScreen() {
   const [showHallmarkingDatePicker, setShowHallmarkingDatePicker] = useState(false);
   const [exchangeDatePickerId, setExchangeDatePickerId] = useState(null);
   const [storeMenuVisible, setStoreMenuVisible] = useState(false);
+  const [validationErrors, setValidationErrors] = useState({});
   const selectedStore = stores.find(store => store.id === form.storeId);
 
   const set = useCallback((key, val) => setForm(f => ({ ...f, [key]: val })), []);
+  const setField = useCallback((key, val) => {
+    setForm(f => ({ ...f, [key]: val }));
+    setValidationErrors(current => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
   const removeAttachment = useCallback((attachmentId) => {
     setForm(f => ({
       ...f,
@@ -293,8 +315,8 @@ export default function AddHoldingScreen() {
       return;
     }
 
-    set('purchaseDate', formatHoldingDate(selectedDate));
-  }, [set]);
+    setField('purchaseDate', formatHoldingDate(selectedDate));
+  }, [setField]);
 
   const handleHallmarkingDateChange = useCallback((event, selectedDate) => {
     if (Platform.OS === 'android') setShowHallmarkingDatePicker(false);
@@ -303,6 +325,12 @@ export default function AddHoldingScreen() {
   }, [set]);
 
   const updateExchange = useCallback((exchangeId, updates) => {
+    setValidationErrors(current => {
+      if (!current.oldJewellery) return current;
+      const next = { ...current };
+      delete next.oldJewellery;
+      return next;
+    });
     setForm(current => ({
       ...current,
       oldJewelleryExchanges: (() => {
@@ -327,6 +355,12 @@ export default function AddHoldingScreen() {
   }, []);
 
   const removeExchange = useCallback((exchangeId) => {
+    setValidationErrors(current => {
+      if (!current.oldJewellery) return current;
+      const next = { ...current };
+      delete next.oldJewellery;
+      return next;
+    });
     setForm(current => ({
       ...current,
       oldJewelleryExchanges: current.oldJewelleryExchanges.filter(exchange => exchange.id !== exchangeId),
@@ -462,10 +496,18 @@ export default function AddHoldingScreen() {
   }, [form]);
 
   const handleSave = useCallback(async () => {
-    if (!form.name.trim()) return Alert.alert('Required', 'Please enter a name for this holding');
-    if (!form.grams || parseFloat(form.grams) <= 0) return Alert.alert('Required', 'Please enter weight in grams');
-    if (!form.boughtGramRate || parseFloat(form.boughtGramRate) <= 0) return Alert.alert('Required', 'Please enter purchase rate per gram');
-    if (!parseHoldingDate(form.purchaseDate)) return Alert.alert('Required', 'Please select a valid purchase date');
+    const nextErrors = {};
+    if (!form.name.trim()) nextErrors.name = 'Name / description is required.';
+    if (!form.grams || parseFloat(form.grams) <= 0) nextErrors.grams = 'Enter a weight greater than 0 grams.';
+    if (!form.boughtGramRate || parseFloat(form.boughtGramRate) <= 0) {
+      nextErrors.boughtGramRate = 'Enter a purchase rate greater than 0.';
+    }
+    if (!parseHoldingDate(form.purchaseDate)) nextErrors.purchaseDate = 'Select a valid purchase date.';
+
+    if (Object.keys(nextErrors).length > 0) {
+      setValidationErrors(nextErrors);
+      return;
+    }
 
     const exchangeIds = new Set();
     for (const exchange of form.oldJewelleryExchanges) {
@@ -474,10 +516,12 @@ export default function AddHoldingScreen() {
         ? parseFloat(exchange.meltedGrams)
         : oldHolding?.grams;
       if (!oldHolding || exchangeIds.has(exchange.holdingId)) {
-        return Alert.alert('Old jewellery', 'Choose a different saved holding for each exchange.');
+        setValidationErrors({ oldJewellery: 'Choose a different saved holding for each exchange.' });
+        return;
       }
       if (!parseHoldingDate(exchange.soldDate) || !saleWeight || saleWeight <= 0 || saleWeight > oldHolding.grams || !(parseFloat(exchange.soldAtRate) > 0)) {
-        return Alert.alert('Old jewellery', 'Enter a valid sold date, sale price, and melted weight (when applicable).');
+        setValidationErrors({ oldJewellery: 'Enter a valid sold date, sale price, and melted weight (when applicable).' });
+        return;
       }
       exchangeIds.add(exchange.holdingId);
     }
@@ -559,8 +603,10 @@ export default function AddHoldingScreen() {
         <InputField
           label="NAME / DESCRIPTION"
           value={form.name}
-          onChange={v => set('name', v)}
+          onChange={v => setField('name', v)}
           placeholder="e.g. Mangalsutra, Gold Coin 5g"
+          required
+          error={validationErrors.name}
         />
 
         {/* Carat */}
@@ -573,15 +619,21 @@ export default function AddHoldingScreen() {
         <InputField
           label="WEIGHT"
           value={form.grams}
-          onChange={v => set('grams', v)}
+          onChange={v => setField('grams', v)}
           placeholder="e.g. 10.5"
           keyboardType="decimal-pad"
           suffix="grams"
+          required
+          error={validationErrors.grams}
         />
 
         {/* Purchase Date */}
         <View style={styles.field}>
-          <Text style={styles.fieldLabel}>DATE OF PURCHASE</Text>
+          <FieldLabel
+            label="DATE OF PURCHASE"
+            required
+            error={validationErrors.purchaseDate}
+          />
           <TouchableOpacity
             style={styles.inputRow}
             onPress={() => setShowPurchaseDatePicker(current => !current)}
@@ -666,7 +718,14 @@ export default function AddHoldingScreen() {
         {/* Purchase Rate */}
         <View style={styles.field}>
           <View style={styles.fieldLabelRow}>
-            <Text style={styles.fieldLabel}>PURCHASE RATE (per gram)</Text>
+            <View style={styles.fieldLabelRowLabel}>
+              <Text style={styles.fieldLabel}>
+                PURCHASE RATE (per gram)<Text style={styles.requiredMark}> *</Text>
+              </Text>
+              {validationErrors.boughtGramRate ? (
+                <Text style={styles.fieldError}>{validationErrors.boughtGramRate}</Text>
+              ) : null}
+            </View>
             {liveRates && (
               <TouchableOpacity onPress={autofillRate} style={styles.autofillBtn}>
                 <Text style={styles.autofillText}>USE TODAY'S RATE</Text>
@@ -678,7 +737,7 @@ export default function AddHoldingScreen() {
             <TextInput
               style={[styles.input, { paddingLeft: 8 }]}
               value={form.boughtGramRate}
-              onChangeText={v => set('boughtGramRate', v)}
+              onChangeText={v => setField('boughtGramRate', v)}
               placeholder="e.g. 6500"
               placeholderTextColor={COLORS.muted}
               keyboardType="decimal-pad"
@@ -841,7 +900,12 @@ export default function AddHoldingScreen() {
 
         <View style={styles.field}>
           <View style={styles.fieldLabelRow}>
-            <Text style={[styles.fieldLabel, styles.exchangeFieldLabel]}>OLD JEWELLERY EXCHANGE</Text>
+            <View style={styles.fieldLabelRowLabel}>
+              <Text style={[styles.fieldLabel, styles.exchangeFieldLabel]}>OLD JEWELLERY EXCHANGE</Text>
+              {validationErrors.oldJewellery ? (
+                <Text style={styles.fieldError}>{validationErrors.oldJewellery}</Text>
+              ) : null}
+            </View>
             <TouchableOpacity style={[styles.autofillBtn, styles.addOldJewelleryBtn]} onPress={addOldJewelleryExchange}>
               <Text style={styles.autofillText}>+ ADD</Text>
             </TouchableOpacity>
@@ -981,10 +1045,14 @@ const styles = StyleSheet.create({
   field: { marginBottom: 20 },
   fieldLabel: {
     fontSize: 11, fontWeight: '700', color: COLORS.gold,
-    letterSpacing: 1.5, marginBottom: 8,
+    letterSpacing: 1.5,
   },
-  fieldLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  exchangeFieldLabel: { flex: 1, marginRight: 8 },
+  fieldLabelBlock: { marginBottom: 8 },
+  fieldLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 },
+  fieldLabelRowLabel: { flex: 1 },
+  requiredMark: { color: COLORS.danger },
+  fieldError: { color: COLORS.danger, fontSize: 11, fontWeight: '600', marginTop: 4 },
+  exchangeFieldLabel: { marginRight: 8 },
   fieldHint: { fontSize: 11, color: COLORS.textSub, marginTop: 6 },
 
   exchangeCard: {
