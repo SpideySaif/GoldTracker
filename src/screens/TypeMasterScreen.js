@@ -96,7 +96,7 @@ export default function TypeMasterScreen() {
           <View key={type.id} style={styles.typeCard}>
             <View style={styles.typeInfo}>
               <Text style={styles.typeName}>{type.name}</Text>
-              {type.isDefault ? <Text style={styles.defaultLabel}>DEFAULT</Text> : null}
+              {type.isDefault ? <Text style={styles.builtInLabel}>BUILT-IN</Text> : null}
             </View>
             <TouchableOpacity onPress={() => edit(type)} style={styles.actionBtn}><Text style={styles.editText}>EDIT</Text></TouchableOpacity>
             <TouchableOpacity onPress={() => remove(type)} style={styles.actionBtn}><Text style={styles.deleteText}>DELETE</Text></TouchableOpacity>
@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: COLORS.gold, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10 }, saveText: { color: '#000', fontSize: 12, fontWeight: '800' },
   sectionTitle: { color: COLORS.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.3, marginBottom: 10 }, empty: { color: COLORS.textSub, fontSize: 13 },
   typeCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.card, borderRadius: 12, borderWidth: 1, borderColor: COLORS.cardBorder, padding: 13, marginBottom: 8 },
-  typeInfo: { flex: 1 }, typeName: { color: COLORS.text, fontSize: 15, fontWeight: '700' }, defaultLabel: { color: COLORS.textSub, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 3 },
+  typeInfo: { flex: 1 }, typeName: { color: COLORS.text, fontSize: 15, fontWeight: '700' }, builtInLabel: { color: COLORS.textSub, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 3 },
   actionBtn: { paddingLeft: 12, paddingVertical: 8 }, editText: { color: COLORS.gold, fontSize: 10, fontWeight: '800' }, deleteText: { color: COLORS.danger, fontSize: 10, fontWeight: '800' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: COLORS.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: COLORS.goldDark, padding: 18 },

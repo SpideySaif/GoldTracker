@@ -16,6 +16,7 @@ import InflationScreen from './src/screens/InflationScreen';
 import BackupScreen from './src/screens/BackupScreen';
 import StoreMasterScreen from './src/screens/StoreMasterScreen';
 import TypeMasterScreen from './src/screens/TypeMasterScreen';
+import PrivacyPolicyScreen from './src/screens/PrivacyPolicyScreen';
 import { AppMenuProvider } from './src/components/AppMenu';
 import { COLORS } from './src/utils/theme';
 
@@ -147,6 +148,10 @@ export default function App() {
               <Stack.Screen
                 name="TypeMaster"
                 component={TypeMasterScreen}
+              />
+              <Stack.Screen
+                name="PrivacyPolicy"
+                component={PrivacyPolicyScreen}
               />
             </Stack.Navigator>
           </AppMenuProvider>

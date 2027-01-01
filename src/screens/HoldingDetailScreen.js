@@ -115,6 +115,7 @@ export default function HoldingDetailScreen() {
   const previewUri = previewAttachment ? getAttachmentPreviewUri(previewAttachment) : null;
   const [previewScale, setPreviewScale] = useState(PREVIEW_MIN_SCALE);
   const [previewRotation, setPreviewRotation] = useState(0);
+  const [dialog, setDialog] = useState(null);
   const pinchStartDistanceRef = useRef(null);
   const pinchStartScaleRef = useRef(PREVIEW_MIN_SCALE);
   const photoAttachments = holding.attachments?.filter(isImageAttachment) || [];
@@ -201,20 +202,21 @@ export default function HoldingDetailScreen() {
   };
 
   const handleDelete = () => {
-    Alert.alert(
-      'Delete Holding',
-      `Are you sure you want to delete "${holding.name}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete', style: 'destructive',
-          onPress: async () => {
-            await deleteHolding(holdingId);
-            navigation.goBack();
-          }
-        }
-      ]
-    );
+    setDialog({
+      kind: 'confirm',
+      title: 'Delete holding?',
+      message: `Remove “${holding.name}”?`,
+    });
+  };
+
+  const confirmDelete = async () => {
+    setDialog(null);
+    try {
+      await deleteHolding(holdingId);
+      navigation.goBack();
+    } catch (error) {
+      setDialog({ title: 'Could not delete holding', message: error.message || 'Please try again.' });
+    }
   };
 
   const handleOpenAttachment = async (attachment) => {
@@ -435,6 +437,27 @@ export default function HoldingDetailScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+      <Modal visible={!!dialog} transparent animationType="fade" onRequestClose={() => setDialog(null)}>
+        <View style={styles.dialogBackdrop}>
+          <View style={styles.dialogCard}>
+            <Text style={styles.dialogTitle}>{dialog?.title}</Text>
+            <Text style={styles.dialogMessage}>{dialog?.message}</Text>
+            <View style={styles.dialogActions}>
+              {dialog?.kind === 'confirm' ? (
+                <TouchableOpacity style={styles.dialogCancelBtn} onPress={() => setDialog(null)}>
+                  <Text style={styles.dialogCancelText}>CANCEL</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.dialogOkBtn, dialog?.kind === 'confirm' && styles.dialogDeleteBtn]}
+                onPress={dialog?.kind === 'confirm' ? confirmDelete : () => setDialog(null)}
+              >
+                <Text style={styles.dialogOkText}>{dialog?.kind === 'confirm' ? 'DELETE' : 'OK'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <Modal
         visible={!!previewUri}
         animationType="fade"
@@ -515,6 +538,17 @@ const styles = StyleSheet.create({
     borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6,
   },
   deleteBtnText: { color: COLORS.danger, fontSize: 12, fontWeight: '700' },
+
+  dialogBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 24 },
+  dialogCard: { backgroundColor: COLORS.card, borderRadius: 16, borderWidth: 1, borderColor: COLORS.goldDark, padding: 18 },
+  dialogTitle: { color: COLORS.gold, fontSize: 15, fontWeight: '800', marginBottom: 8 },
+  dialogMessage: { color: COLORS.textSub, fontSize: 13, lineHeight: 19 },
+  dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, marginTop: 18 },
+  dialogCancelBtn: { paddingHorizontal: 12, paddingVertical: 10 },
+  dialogCancelText: { color: COLORS.textSub, fontSize: 11, fontWeight: '800' },
+  dialogOkBtn: { backgroundColor: COLORS.gold, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 },
+  dialogDeleteBtn: { backgroundColor: COLORS.danger },
+  dialogOkText: { color: '#000', fontSize: 11, fontWeight: '800' },
 
   content: { paddingHorizontal: 16, paddingTop: 16 },
 

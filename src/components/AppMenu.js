@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { Linking, Modal, PanResponder, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, PanResponder, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../utils/theme';
 
@@ -11,7 +11,7 @@ const menuItems = [
   { label: 'Backup & Restore', route: 'MainTabs', params: { screen: 'Sync' } },
   { label: 'Store Master', route: 'StoreMaster' },
   { label: 'Type Master', route: 'TypeMaster' },
-  { label: 'Privacy Policy', url: 'https://spideysaif.github.io/GoldTracker/privacy-policy.html' },
+  { label: 'Privacy Policy', route: 'PrivacyPolicy' },
 ];
 
 const AppMenuContext = createContext(null);
@@ -53,10 +53,6 @@ export function AppMenuProvider({ children, navigationRef }) {
 
   const navigate = item => {
     setVisible(false);
-    if (item.url) {
-      Linking.openURL(item.url);
-      return;
-    }
     navigationRef.current?.navigate(item.route, item.params);
   };
 

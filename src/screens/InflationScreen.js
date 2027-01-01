@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
 } from 'react-native';
@@ -75,6 +75,7 @@ function HoldingInflationCard({ holding, onPress, calcInflationBeat, calcProfitL
 export default function InflationScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const [selectedFilter, setSelectedFilter] = useState(null);
   const {
     holdings, calcInflationBeat, calcProfitLoss, INDIA_INFLATION_DATA,
     liveRates, getSoldHoldingIds,
@@ -90,8 +91,23 @@ export default function InflationScreen() {
   const beaters = holdingsWithResult.filter(({ result }) => result.beatInflation).length;
   const laggers = holdingsWithResult.length - beaters;
 
-  // Average inflation over last 5 years
-  const years = Object.keys(INDIA_INFLATION_DATA).slice(-5).map(Number);
+  const filteredHoldings = holdingsWithResult
+    .filter(({ result }) => (
+      selectedFilter === 'beat'
+        ? result.beatInflation
+        : selectedFilter === 'lag'
+          ? !result.beatInflation
+          : true
+    ))
+    .map(({ h }) => h);
+
+  const toggleFilter = filter => {
+    setSelectedFilter(current => (current === filter ? null : filter));
+  };
+
+  // Use the same latest five available years for both the chart and the average.
+  const recentInflationEntries = Object.entries(INDIA_INFLATION_DATA).slice(-5);
+  const years = recentInflationEntries.map(([year]) => Number(year));
   const avgInflation = years.reduce((s, y) => s + INDIA_INFLATION_DATA[y], 0) / years.length;
 
   return (
@@ -113,7 +129,7 @@ export default function InflationScreen() {
           Gold is traditionally used as a hedge against inflation in India. Below we compare your gold returns against India's Consumer Price Index (CPI) inflation.
         </Text>
         <View style={styles.inflationGrid}>
-          {Object.entries(INDIA_INFLATION_DATA).slice(-6).map(([year, rate]) => (
+          {recentInflationEntries.map(([year, rate]) => (
             <View key={year} style={styles.inflationCell}>
               <Text style={styles.inflationYear}>{year}</Text>
               <View style={styles.inflationBarMini}>
@@ -126,7 +142,7 @@ export default function InflationScreen() {
           ))}
         </View>
         <View style={styles.avgRow}>
-          <Text style={styles.avgLabel}>5-Year Average CPI</Text>
+          <Text style={styles.avgLabel}>5-Year Average CPI ({years[0]}–{years[years.length - 1]})</Text>
           <Text style={styles.avgValue}>{avgInflation.toFixed(1)}% p.a.</Text>
         </View>
       </View>
@@ -134,34 +150,52 @@ export default function InflationScreen() {
       {/* Summary */}
       {holdingsWithResult.length > 0 && (
         <View style={styles.summaryRow}>
-          <View style={[styles.summaryCard, { borderColor: COLORS.success }]}>
+          <TouchableOpacity
+            style={[styles.summaryCard, { borderColor: COLORS.success }, selectedFilter === 'beat' && styles.summaryCardSelected]}
+            onPress={() => toggleFilter('beat')}
+            activeOpacity={0.75}
+          >
             <Text style={[styles.summaryCardNum, { color: COLORS.success }]}>{beaters}</Text>
             <Text style={styles.summaryCardLabel}>Beat Inflation</Text>
-          </View>
-          <View style={[styles.summaryCard, { borderColor: COLORS.danger }]}>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.summaryCard, { borderColor: COLORS.danger }, selectedFilter === 'lag' && styles.summaryCardSelected]}
+            onPress={() => toggleFilter('lag')}
+            activeOpacity={0.75}
+          >
             <Text style={[styles.summaryCardNum, { color: COLORS.danger }]}>{laggers}</Text>
             <Text style={styles.summaryCardLabel}>Lag Inflation</Text>
-          </View>
-          <View style={[styles.summaryCard, { borderColor: COLORS.gold }]}>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.summaryCard, { borderColor: COLORS.gold }, selectedFilter === null && styles.summaryCardSelected]}
+            onPress={() => setSelectedFilter(null)}
+            activeOpacity={0.75}
+          >
             <Text style={[styles.summaryCardNum, { color: COLORS.gold }]}>{holdingsWithResult.length}</Text>
             <Text style={styles.summaryCardLabel}>Total Holdings</Text>
-          </View>
+          </TouchableOpacity>
         </View>
       )}
 
       {/* Holdings Analysis */}
-      <Text style={styles.listTitle}>HOLDINGS VS INFLATION</Text>
+      <Text style={styles.listTitle}>
+        {selectedFilter === 'beat' ? 'BEATING INFLATION' : selectedFilter === 'lag' ? 'LAGGING INFLATION' : 'HOLDINGS VS INFLATION'}
+      </Text>
 
-      {activeHoldings.length === 0 ? (
+      {filteredHoldings.length === 0 ? (
         <View style={styles.emptyState}>
           <Text style={styles.emptyIcon}>○</Text>
-          <Text style={styles.emptyText}>No current holdings to analyse</Text>
-          <TouchableOpacity style={styles.emptyBtn} onPress={() => navigation.navigate('AddHolding')}>
-            <Text style={styles.emptyBtnText}>Add Gold Holding</Text>
-          </TouchableOpacity>
+          <Text style={styles.emptyText}>
+            {activeHoldings.length === 0 ? 'No current holdings to analyse' : 'No holdings match this filter'}
+          </Text>
+          {activeHoldings.length === 0 ? (
+            <TouchableOpacity style={styles.emptyBtn} onPress={() => navigation.navigate('AddHolding')}>
+              <Text style={styles.emptyBtnText}>Add Gold Holding</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       ) : (
-        activeHoldings.map(h => (
+        filteredHoldings.map(h => (
           <HoldingInflationCard
             key={h.id}
             holding={h}
@@ -232,6 +266,7 @@ const styles = StyleSheet.create({
     flex: 1, backgroundColor: COLORS.card, borderRadius: 10,
     borderWidth: 1.5, padding: 12, alignItems: 'center',
   },
+  summaryCardSelected: { backgroundColor: COLORS.surface, borderWidth: 2 },
   summaryCardNum: { fontSize: 24, fontWeight: '800' },
   summaryCardLabel: { fontSize: 11, color: COLORS.textSub, marginTop: 2, textAlign: 'center' },
 

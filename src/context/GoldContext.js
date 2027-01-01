@@ -40,11 +40,6 @@ const INDIA_INFLATION_DATA = {
   2023: 5.4, 2024: 4.8, 2025: 4.5,
 };
 
-// Apply 8% markup to the price
-const applyMarkup = (price) => {
-  return Math.round(price * 1.08); // Add 8% and round to nearest integer
-};
-
 async function ensureAttachmentsDirectoryAsync() {
   const info = await FileSystem.getInfoAsync(ATTACHMENTS_DIR);
   if (!info.exists) {
@@ -144,8 +139,7 @@ function normalizeOldJewelleryExchanges(exchanges, holdingId, backupHoldingsById
   });
 }
 
-const GOLD_PRICE_URL = 'https://api.gold-api.com/price/XAU';
-const USD_INR_URL = 'https://api.frankfurter.dev/v2/rate/usd/inr';
+const BULLION_RATE_URL = 'https://api.dharun.dev/v1/bullion?utm_source=goldvault';
 const RATE_REQUEST_TIMEOUT_MS = 10000;
 
 async function fetchRateJson(url, sourceName) {
@@ -171,37 +165,104 @@ async function fetchRateJson(url, sourceName) {
   }
 }
 
-// Fetch the keyless USD gold spot price and USD/INR rate, then convert to INR/gram.
+function toFiniteNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+
+  const parsed = Number(value.replace(/[₹,\s]/g, ''));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function collectBullionRateCandidates(value, path, context, candidates) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectBullionRateCandidates(item, [...path, index], context, candidates));
+    return;
+  }
+
+  if (value && typeof value === 'object') {
+    const purityContext = Object.entries(value)
+      .filter(([key]) => /purity|fineness|karat|carat/i.test(key))
+      .map(([key, item]) => `${key} ${item}`)
+      .join(' ');
+    const unitContext = Object.entries(value)
+      .filter(([key]) => /unit|units/i.test(key))
+      .map(([key, item]) => `${key} ${item}`)
+      .join(' ');
+    const nextContext = [context, purityContext, unitContext].filter(Boolean).join(' ');
+
+    Object.entries(value).forEach(([key, item]) => {
+      collectBullionRateCandidates(item, [...path, key], nextContext, candidates);
+    });
+    return;
+  }
+
+  const numericValue = toFiniteNumber(value);
+  if (numericValue === null) return;
+
+  const pathText = [...path, context].join(' ').toLowerCase();
+  const purity = pathText.includes('999') || pathText.includes('24k') || pathText.includes('24 karat')
+    ? 999
+    : pathText.includes('916') || pathText.includes('22k') || pathText.includes('22 karat')
+      ? 916
+      : pathText.includes('750') || pathText.includes('18k') || pathText.includes('18 karat')
+        ? 750
+        : null;
+  if (!purity) return;
+
+  const hasPerGram = /per\s*gram|pergram|per_gram|\/gram/.test(pathText);
+  const hasPerTenGrams = /per\s*10\s*gram|per10gram|10\s*gram|10g/.test(pathText);
+  const valuePerGram = hasPerTenGrams && !hasPerGram ? numericValue / 10 : numericValue;
+  let score = 0;
+  if (/rate|price|value|amount/.test(pathText)) score += 10;
+  if (hasPerGram) score += 20;
+  if (hasPerTenGrams) score += 5;
+  if (/change|percent|timestamp|date|year/.test(pathText)) score -= 50;
+
+  candidates[purity].push({ value: valuePerGram, score });
+}
+
+function readBullionRates(payload) {
+  const candidates = { 999: [], 916: [], 750: [] };
+  collectBullionRateCandidates(payload?.data ?? payload, [], '', candidates);
+
+  const rates = Object.fromEntries(Object.entries(candidates).map(([purity, values]) => {
+    const best = values.sort((a, b) => b.score - a.score)[0];
+    return [purity, best?.value];
+  }));
+
+  if (![rates[999], rates[916], rates[750]].every(rate => Number.isFinite(rate) && rate > 0)) {
+    throw new Error('The bullion service returned an unexpected rate format');
+  }
+
+  return {
+    rate24K: Math.round(rates[999]),
+    rate22K: Math.round(rates[916]),
+    rate18K: Math.round(rates[750]),
+  };
+}
+
+function getBullionTimestamp(payload) {
+  const rawTimestamp = payload?.meta?.retrievedAt
+    || payload?.meta?.timestamp
+    || payload?.data?.timestamp
+    || payload?.data?.date;
+  const parsed = rawTimestamp ? new Date(rawTimestamp) : new Date();
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+// Fetch the latest India bullion rates from the configured rate service.
 async function fetchLiveGoldRate() {
   try {
-    const [goldData, fxData] = await Promise.all([
-      fetchRateJson(GOLD_PRICE_URL, 'Gold API'),
-      fetchRateJson(USD_INR_URL, 'Frankfurter'),
-    ]);
-
-    const usdPerTroyOz = Number(goldData?.price);
-    const usdToInr = Number(fxData?.rate);
-    if (!Number.isFinite(usdPerTroyOz) || usdPerTroyOz <= 0) {
-      throw new Error('Gold API returned an invalid price');
-    }
-    if (!Number.isFinite(usdToInr) || usdToInr <= 0) {
-      throw new Error('Frankfurter returned an invalid exchange rate');
-    }
-
-    const troyOzToGram = 31.1035;
-    const inrPerGram24K = (usdPerTroyOz * usdToInr) / troyOzToGram;
-    const inrPerGram22K = inrPerGram24K * (22 / 24);
-    const inrPerGram18K = inrPerGram24K * (18 / 24);
-
+    const payload = await fetchRateJson(BULLION_RATE_URL, 'Bullion rate service');
+    const rates = readBullionRates(payload);
+    const fetchedAt = getBullionTimestamp(payload);
     return {
-      rate24K: applyMarkup(inrPerGram24K),
-      rate22K: applyMarkup(inrPerGram22K),
-      rate18K: applyMarkup(inrPerGram18K),
-      usdPerOz: Math.round(usdPerTroyOz),
-      usdToInr: Math.round(usdToInr * 100) / 100,
-      timestamp: new Date().toISOString(),
-      source: 'Gold API + Frankfurter',
-      markupPercentage: 8,
+      ...rates,
+      usdPerOz: null,
+      usdToInr: null,
+      timestamp: fetchedAt.toISOString(),
+      source: 'Daily market rate',
+      markupPercentage: null,
     };
   } catch (error) {
     throw new Error(`Live rate unavailable: ${error.message}`);
@@ -221,6 +282,8 @@ export function GoldProvider({ children }) {
   const [backupMeta, setBackupMeta] = useState(null);
   const storageLoadPromiseRef = useRef(null);
   const restoreGenerationRef = useRef(0);
+  const manualRateDayRef = useRef(null);
+  const lastFetchedRef = useRef(null);
 
   // Load all data from storage on mount
   useEffect(() => {
@@ -251,8 +314,13 @@ export function GoldProvider({ children }) {
       }
       if (rateRaw) {
         const cached = JSON.parse(rateRaw);
+        const cachedTimestamp = cached.timestamp ? new Date(cached.timestamp) : null;
         setLiveRates(cached);
-        setLastFetched(new Date(cached.timestamp));
+        setLastFetched(cachedTimestamp);
+        lastFetchedRef.current = cachedTimestamp;
+        manualRateDayRef.current = cached.source === 'Manual entry'
+          ? getLocalDayKey(cached.timestamp)
+          : null;
       }
       if (historyRaw) setRateHistory(JSON.parse(historyRaw));
       if (backupMetaRaw) setBackupMeta(JSON.parse(backupMetaRaw));
@@ -260,12 +328,17 @@ export function GoldProvider({ children }) {
       console.warn('Storage load error:', e);
     }
 
-    // Auto-refresh at most once per local calendar day when the app opens.
+    // Load today's saved rate on startup. Only the explicit Refresh button
+    // should fetch again once today's rate already exists.
     refreshRates({ force: false });
   }
 
   const refreshRates = useCallback(async ({ force = true } = {}) => {
-    if (!force && lastFetched && getLocalDayKey(lastFetched) === getLocalDayKey()) {
+    const today = getLocalDayKey();
+    const alreadyUpdatedToday = lastFetchedRef.current
+      && getLocalDayKey(lastFetchedRef.current) === today;
+
+    if (!force && (manualRateDayRef.current === today || alreadyUpdatedToday)) {
       return;
     }
 
@@ -282,6 +355,8 @@ export function GoldProvider({ children }) {
       // rate data instead of letting this background refresh overwrite it.
       if (refreshGeneration !== restoreGenerationRef.current) return;
       const fetchedAt = rates.timestamp ? new Date(rates.timestamp) : new Date();
+      manualRateDayRef.current = null;
+      lastFetchedRef.current = fetchedAt;
       setLiveRates(rates);
       setLastFetched(fetchedAt);
 
@@ -303,7 +378,7 @@ export function GoldProvider({ children }) {
     } finally {
       setRateLoading(false);
     }
-  }, [lastFetched, rateLoading]);
+  }, [rateLoading]);
 
   const setManualRates = useCallback(async ({ rate24K, rate22K, rate18K }) => {
     const numericRates = {
@@ -316,6 +391,8 @@ export function GoldProvider({ children }) {
     }
 
     const timestamp = new Date().toISOString();
+    manualRateDayRef.current = getLocalDayKey(timestamp);
+    lastFetchedRef.current = new Date(timestamp);
     const rates = {
       ...numericRates,
       usdPerOz: null,
@@ -516,7 +593,12 @@ export function GoldProvider({ children }) {
     setStores(restoredStores);
     setTypes(restoredTypes);
     setLiveRates(restoredRates);
-    setLastFetched(restoredRates?.timestamp ? new Date(restoredRates.timestamp) : null);
+    const restoredTimestamp = restoredRates?.timestamp ? new Date(restoredRates.timestamp) : null;
+    lastFetchedRef.current = restoredTimestamp;
+    setLastFetched(restoredTimestamp);
+    manualRateDayRef.current = restoredRates?.source === 'Manual entry'
+      ? getLocalDayKey(restoredRates.timestamp)
+      : null;
     setRateHistory(restoredRateHistory);
     setRateError(null);
     await AsyncStorage.multiSet([

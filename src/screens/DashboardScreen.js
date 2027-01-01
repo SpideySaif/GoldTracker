@@ -45,7 +45,6 @@ function GoldRateCard({ liveRates, rateLoading, rateError, lastFetched, onRefres
       {lastFetched && (
         <Text style={styles.rateTimestamp}>
           Updated {timeAgo(lastFetched)}
-          {liveRates?.source ? ` · ${liveRates.source}` : ''}
         </Text>
       )}
 

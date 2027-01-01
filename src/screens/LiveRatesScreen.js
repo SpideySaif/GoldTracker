@@ -26,26 +26,34 @@ function MiniChart({ data, color = COLORS.gold }) {
   const values = data.map(d => d.rate24K);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const range = max - min || 1;
+  const rawRange = max - min;
+  // Keep small daily movements from filling the entire chart height.
+  // The scale has at least a 4% window around the average rate, plus a little
+  // breathing room around larger movements.
+  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const padding = Math.max(rawRange * 0.2, Math.abs(average) * 0.02, 1);
+  const chartMin = Math.max(0, min - padding);
+  const chartMax = max + padding;
+  const range = chartMax - chartMin || 1;
 
   const points = values.map((v, i) => ({
     x: (i / (values.length - 1)) * CHART_WIDTH,
-    y: CHART_HEIGHT - ((v - min) / range) * CHART_HEIGHT,
+    y: CHART_HEIGHT - ((v - chartMin) / range) * CHART_HEIGHT,
   }));
 
   return (
     <View style={[styles.chartContainer, { width: CHART_WIDTH, height: CHART_HEIGHT }]}>
       {/* Y-axis labels */}
       <Text style={[styles.chartLabel, { position: 'absolute', top: 0, right: 0 }]}>
-        {formatINR(max)}
+        {formatINR(chartMax)}
       </Text>
       <Text style={[styles.chartLabel, { position: 'absolute', bottom: 0, right: 0 }]}>
-        {formatINR(min)}
+        {formatINR(chartMin)}
       </Text>
 
       {/* Bars */}
       {points.map((p, i) => {
-        const barHeight = ((values[i] - min) / range) * CHART_HEIGHT;
+        const barHeight = ((values[i] - chartMin) / range) * CHART_HEIGHT;
         const isLast = i === points.length - 1;
         return (
           <View
@@ -243,9 +251,9 @@ function ManualRateEditor({ liveRates, onSave }) {
 export default function LiveRatesScreen() {
   const insets = useSafeAreaInsets();
   const { liveRates, rateHistory, rateLoading, rateError, refreshRates, lastFetched, setManualRates } = useGold();
+  const [chartDays, setChartDays] = useState(30);
 
-  // Show last 30 days of history
-  const chartData = rateHistory.slice(-30);
+  const chartData = rateHistory.slice(-chartDays);
 
   return (
     <ScrollView
@@ -276,9 +284,6 @@ export default function LiveRatesScreen() {
             Last updated {timeAgo(lastFetched)}
           </Text>
         )}
-        {liveRates && (
-          <Text style={styles.heroSource}>Source: {liveRates.source}</Text>
-        )}
         {rateError && (
           <View style={styles.errorBanner}>
             <Text style={styles.errorText}>⚠ {rateError}</Text>
@@ -287,10 +292,28 @@ export default function LiveRatesScreen() {
         )}
       </View>
 
-      {/* 30-Day Chart */}
+      {/* Price History Chart */}
       <View style={styles.chartCard}>
-        <Text style={styles.sectionTitle}>30-DAY PRICE HISTORY</Text>
-        <Text style={styles.chartSubtitle}>Rates recorded when you open the app</Text>
+        <View style={styles.chartHeaderRow}>
+          <View style={styles.chartHeaderText}>
+            <Text style={styles.sectionTitle}>{chartDays}-DAY PRICE HISTORY</Text>
+            <Text style={styles.chartSubtitle}>Rates recorded when you open the app</Text>
+          </View>
+          <View style={styles.chartFilters}>
+            {[30, 60, 90].map(days => (
+              <TouchableOpacity
+                key={days}
+                style={[styles.chartFilterBtn, chartDays === days && styles.chartFilterBtnActive]}
+                onPress={() => setChartDays(days)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.chartFilterText, chartDays === days && styles.chartFilterTextActive]}>
+                  {days}D
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
         <View style={{ paddingHorizontal: 8, paddingTop: 8 }}>
           <MiniChart data={chartData} />
         </View>
@@ -397,6 +420,17 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5, marginBottom: 4,
   },
   chartSubtitle: { fontSize: 11, color: COLORS.muted, marginBottom: 4 },
+  chartHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  chartHeaderText: { flex: 1 },
+  chartFilters: { flexDirection: 'row', gap: 4, marginLeft: 8 },
+  chartFilterBtn: {
+    borderWidth: 1, borderColor: COLORS.cardBorder,
+    borderRadius: 6, paddingHorizontal: 7, paddingVertical: 5,
+    backgroundColor: COLORS.surface,
+  },
+  chartFilterBtnActive: { borderColor: COLORS.gold, backgroundColor: '#1A1500' },
+  chartFilterText: { color: COLORS.textSub, fontSize: 10, fontWeight: '700' },
+  chartFilterTextActive: { color: COLORS.goldLight },
   chartContainer: { position: 'relative', overflow: 'hidden' },
   chartPlaceholder: {
     borderRadius: 8, borderWidth: 1, borderColor: COLORS.divider,
